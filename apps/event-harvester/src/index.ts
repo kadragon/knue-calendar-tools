@@ -9,6 +9,7 @@ import {
 import { isDuplicate, computeHash } from "./lib/dedupe.js";
 import { sendNotification } from "./lib/telegram.js";
 import { parseRss } from "./lib/rss.js";
+import { addStats, EMPTY_STATS, formatHarvestSummary, type HarvestStats } from "./lib/summary.js";
 import {
   getProcessedRecord,
   completeItem,
@@ -339,7 +340,7 @@ export async function processNewItem(
 export async function run(
   env: Env,
   feeds: readonly FeedSource[] = FEEDS,
-): Promise<{ processed: number; created: number }> {
+): Promise<HarvestStats> {
   const budget = { remaining: MAX_ITEMS_PER_RUN, deadline: Date.now() + MAX_HARVEST_MS };
   const accessToken = await obtainAccessToken(env);
   const lookbackDays = Number.parseInt(env.LOOKBACK_DAYS ?? "60", 10);
@@ -354,20 +355,19 @@ export async function run(
     Promise.resolve(Number.parseFloat(env.SIMILARITY_THRESHOLD ?? "0.85")),
   ]);
 
-  let totalProcessed = 0;
-  let totalCreated = 0;
+  const total: HarvestStats = { ...EMPTY_STATS };
 
   for (const feed of feeds) {
     try {
-      const stats = await runFeed(env, feed, accessToken, existing, similarityThreshold, budget);
-      totalProcessed += stats.processed;
-      totalCreated += stats.created;
+      addStats(total, await runFeed(env, feed, accessToken, existing, similarityThreshold, budget));
     } catch (error) {
       console.error(`Failed to process feed ${feed.id} (${feed.url})`, error);
+      total.feedFailed += 1;
     }
   }
 
-  return { processed: totalProcessed, created: totalCreated };
+  console.log(formatHarvestSummary(total));
+  return total;
 }
 
 async function runFeed(
@@ -377,9 +377,11 @@ async function runFeed(
   existing: GoogleCalendarEvent[],
   similarityThreshold: number,
   budget: HarvestBudget,
-): Promise<{ processed: number; created: number }> {
+): Promise<Partial<HarvestStats>> {
   let processed = 0;
   let created = 0;
+  let itemFailed = 0;
+  let deferredCount = 0;
   const skippedItems: string[] = [];
   const alreadyProcessedItems: string[] = [];
   let maxAdvancableId = 0;
@@ -394,6 +396,7 @@ async function runFeed(
     const itemId = Number.parseInt(nttNo, 10);
     if (index >= MAX_PENDING_RETRIES_PER_FEED || !claimAttempt(budget)) {
       if (Number.isFinite(itemId)) minFailedId = Math.min(minFailedId, itemId);
+      deferredCount += 1;
       continue;
     }
     try {
@@ -403,14 +406,21 @@ async function runFeed(
       if (Number.isFinite(itemId)) maxAdvancableId = Math.max(maxAdvancableId, itemId);
     } catch (error) {
       console.error(`Failed to resume item ${nttNo} (feed=${feed.id})`, error);
+      itemFailed += 1;
       if (Number.isFinite(itemId)) minFailedId = Math.min(minFailedId, itemId);
     }
   }
 
-  const rssXml = await fetchRssFeed(feed.url);
-  const items = parseRss(rssXml);
+  let items: RssItem[];
+  try {
+    items = parseRss(await fetchRssFeed(feed.url));
+  } catch (error) {
+    // Same outcome as before for state: no watermark update and no retry change.
+    console.error(`Failed to read RSS for feed ${feed.id} (${feed.url})`, error);
+    return { processed, created, itemFailed, deferred: deferredCount, rssFailed: 1 };
+  }
   const maxProcessedId = await getMaxProcessedId(env, feed.id);
-  for (const item of items) {
+  for (const [position, item] of items.entries()) {
     if (pending.has(item.id)) continue;
     const itemId = Number.parseInt(item.id, 10);
     if (!Number.isNaN(itemId) && itemId <= maxProcessedId) {
@@ -458,6 +468,13 @@ async function runFeed(
 
     if (!claimAttempt(budget)) {
       deferred = true;
+      // This item and every later item that would also have been attempted.
+      deferredCount += items.slice(position).filter((later) => {
+        const laterId = Number.parseInt(later.id, 10);
+        return !pending.has(later.id)
+          && (Number.isNaN(laterId) || laterId > maxProcessedId)
+          && isWithinLastWeek(later.pubDate);
+      }).length;
       break;
     }
 
@@ -476,6 +493,7 @@ async function runFeed(
       // than at the gateway being down.
       const cause = error instanceof AiResponseParseError ? "unusable AI response" : "error";
       console.error(`Failed to process item ${item.id} (feed=${feed.id}) — ${cause}`, error);
+      itemFailed += 1;
       if (error instanceof AiResponseParseError) {
         const consecutiveFailureCount = await recordItemFailure(env, feed.id, item.id);
         if (consecutiveFailureCount >= MAX_CONSECUTIVE_ITEM_FAILURES) {
@@ -521,5 +539,5 @@ async function runFeed(
     );
   }
 
-  return { processed, created };
+  return { processed, created, itemFailed, deferred: deferredCount };
 }
