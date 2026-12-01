@@ -98,7 +98,6 @@ export default {
       return;
     }
     try {
-      // run() logs the end-of-run summary line.
       await run({ ...env, state: createStateStore(state, lease) });
     } finally {
       await state.releaseLease(lease);

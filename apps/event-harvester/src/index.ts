@@ -415,7 +415,6 @@ async function runFeed(
   try {
     items = parseRss(await fetchRssFeed(feed.url));
   } catch (error) {
-    // Same outcome as before for state: no watermark update and no retry change.
     console.error(`Failed to read RSS for feed ${feed.id} (${feed.url})`, error);
     return { processed, created, itemFailed, deferred: deferredCount, rssFailed: 1 };
   }
@@ -468,7 +467,6 @@ async function runFeed(
 
     if (!claimAttempt(budget)) {
       deferred = true;
-      // This item and every later item that would also have been attempted.
       deferredCount += items.slice(position).filter((later) => {
         const laterId = Number.parseInt(later.id, 10);
         return !pending.has(later.id)
