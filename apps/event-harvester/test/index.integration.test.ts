@@ -230,7 +230,165 @@ describe('Integration Tests', () => {
 
       const stats = await run(mockEnv, [NOTICE_FEED]);
 
-      expect(stats).toEqual({ processed: 0, created: 0 });
+      expect(stats).toEqual({
+        processed: 0, created: 0, rssFailed: 0, itemFailed: 0, feedFailed: 0, deferred: 0,
+      });
+    });
+
+    describe('end-of-run summary line', () => {
+      const summaryLines = (spy: ReturnType<typeof vi.spyOn>) =>
+        spy.mock.calls.map((call) => String(call[0])).filter((line) => line.startsWith('Harvest summary'));
+      const item = (id: string): RssItem => ({
+        id,
+        title: `행사 ${id}`,
+        link: `https://www.knue.ac.kr/notice/${id}`,
+        pubDate: '2026-04-16',
+        descriptionHtml: '<p>본문</p>',
+      });
+      const okFeed = () =>
+        (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue({
+          ok: true,
+          text: () => Promise.resolve('<rss/>'),
+        });
+      const stubAi = () => {
+        (generateSummary as ReturnType<typeof vi.fn>).mockResolvedValue({
+          summary: '요약', highlights: [], actionItems: [], links: [],
+        });
+        (generateEventInfos as ReturnType<typeof vi.fn>).mockResolvedValue([
+          { title: '행사', description: '', startDate: '2026-04-20', endDate: '2026-04-20' },
+        ]);
+        (createEvent as ReturnType<typeof vi.fn>).mockImplementation(async (...args: unknown[]) => ({
+          id: String(args[6]), htmlLink: 'https://calendar.example/evt',
+        }));
+      };
+
+      beforeEach(() => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date('2026-04-17'));
+      });
+
+      it('reports zero created and zero failures for an empty RSS feed', async () => {
+        const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+        okFeed();
+        (parseRss as ReturnType<typeof vi.fn>).mockReturnValue([]);
+
+        await run(mockEnv, [NOTICE_FEED]);
+
+        expect(summaryLines(log)).toEqual([
+          'Harvest summary created=0 processed=0 rss_failed=0 item_failed=0 feed_failed=0 deferred=0 status=clean reasons=none',
+        ]);
+      });
+
+      it('reports one RSS failure, not a clean run, when the feed returns 503', async () => {
+        const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        (global.fetch as ReturnType<typeof vi.fn>).mockResolvedValue({
+          ok: false,
+          status: 503,
+          text: () => Promise.resolve(''),
+        });
+
+        const stats = await run(mockEnv, [NOTICE_FEED]);
+
+        expect(stats.rssFailed).toBe(1);
+        expect(summaryLines(log)).toEqual([
+          'Harvest summary created=0 processed=0 rss_failed=1 item_failed=0 feed_failed=0 deferred=0 status=attention reasons=rss_failed',
+        ]);
+      });
+
+      it('reports one created event with zero failures', async () => {
+        const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+        okFeed();
+        stubAi();
+        (parseRss as ReturnType<typeof vi.fn>).mockReturnValue([item('101')]);
+
+        await run(mockEnv, [NOTICE_FEED]);
+
+        expect(summaryLines(log)).toEqual([
+          'Harvest summary created=1 processed=1 rss_failed=0 item_failed=0 feed_failed=0 deferred=0 status=clean reasons=none',
+        ]);
+      });
+
+      it('keeps the item failure visible when another item is created', async () => {
+        const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        okFeed();
+        stubAi();
+        (parseRss as ReturnType<typeof vi.fn>).mockReturnValue([item('102'), item('101')]);
+        (generateSummary as ReturnType<typeof vi.fn>).mockImplementation(
+          async (_env: unknown, content: { title: string }) => {
+            if (content.title === '행사 102') throw new Error('LLM blew up');
+            return { summary: '요약', highlights: [], actionItems: [], links: [] };
+          },
+        );
+
+        await run(mockEnv, [NOTICE_FEED]);
+
+        expect(summaryLines(log)).toEqual([
+          'Harvest summary created=1 processed=1 rss_failed=0 item_failed=1 feed_failed=0 deferred=0 status=attention reasons=item_failed',
+        ]);
+      });
+
+      it('counts items left for the next run when the per-run attempt budget is spent', async () => {
+        const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+        okFeed();
+        stubAi();
+        const items = Array.from({ length: 22 }, (_, index) => item(String(300 - index)));
+        (parseRss as ReturnType<typeof vi.fn>).mockReturnValue(items);
+
+        const stats = await run(mockEnv, [NOTICE_FEED]);
+
+        expect(stats.created).toBe(20);
+        expect(stats.deferred).toBe(2);
+        expect(summaryLines(log)).toEqual([
+          'Harvest summary created=20 processed=20 rss_failed=0 item_failed=0 feed_failed=0 deferred=2 status=attention reasons=deferred',
+        ]);
+      });
+
+      it('counts a saved plan that cannot be resumed this run as deferred', async () => {
+        const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+        okFeed();
+        (parseRss as ReturnType<typeof vi.fn>).mockReturnValue([]);
+        const plan = { events: [], rssUrl: 'https://www.knue.ac.kr/notice/1', lastAttemptedAt: 1 };
+        vi.mocked(listPendingPlans).mockResolvedValue(
+          Array.from({ length: 6 }, (_, index) => ({ nttNo: String(10 + index), plan })),
+        );
+        (completeItem as ReturnType<typeof vi.fn>).mockResolvedValue(undefined);
+
+        await run(mockEnv, [NOTICE_FEED]);
+
+        expect(summaryLines(log)).toEqual([
+          'Harvest summary created=0 processed=5 rss_failed=0 item_failed=0 feed_failed=0 deferred=1 status=attention reasons=deferred',
+        ]);
+      });
+
+      it('counts a failed saved-plan resume as an item failure', async () => {
+        const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        okFeed();
+        (parseRss as ReturnType<typeof vi.fn>).mockReturnValue([]);
+        const plan = { events: [], rssUrl: 'https://www.knue.ac.kr/notice/1', lastAttemptedAt: 1 };
+        vi.mocked(listPendingPlans).mockResolvedValue([{ nttNo: '10', plan }]);
+        (completeItem as ReturnType<typeof vi.fn>).mockRejectedValue(new Error('storage down'));
+
+        await run(mockEnv, [NOTICE_FEED]);
+
+        expect(summaryLines(log)).toEqual([
+          'Harvest summary created=0 processed=0 rss_failed=0 item_failed=1 feed_failed=0 deferred=0 status=attention reasons=item_failed',
+        ]);
+      });
+
+      it('reports an unclassified feed-level error as feed_failed', async () => {
+        const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        vi.mocked(listPendingPlans).mockRejectedValue(new Error('storage down'));
+
+        await run(mockEnv, [NOTICE_FEED]);
+
+        expect(summaryLines(log)).toEqual([
+          'Harvest summary created=0 processed=0 rss_failed=0 item_failed=0 feed_failed=1 deferred=0 status=attention reasons=feed_failed',
+        ]);
+      });
     });
 
     it('skips items already processed (below maxProcessedId)', async () => {
@@ -702,7 +860,9 @@ describe('Integration Tests', () => {
       expect(generateEventInfos).not.toHaveBeenCalled();
       expect(createEvent).not.toHaveBeenCalled();
       expect(completeItem).not.toHaveBeenCalled();
-      expect(stats).toEqual({ processed: 1, created: 0 });
+      expect(stats).toEqual({
+        processed: 1, created: 0, rssFailed: 0, itemFailed: 0, feedFailed: 0, deferred: 0,
+      });
 
       // An already-processed item still lets the watermark move forward.
       expect(updateMaxProcessedId).toHaveBeenCalledWith(mockEnv, NOTICE_FEED.id, '401');

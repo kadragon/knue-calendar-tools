@@ -98,8 +98,7 @@ export default {
       return;
     }
     try {
-      const stats = await run({ ...env, state: createStateStore(state, lease) });
-      console.log("Harvest completed", stats);
+      await run({ ...env, state: createStateStore(state, lease) });
     } finally {
       await state.releaseLease(lease);
     }

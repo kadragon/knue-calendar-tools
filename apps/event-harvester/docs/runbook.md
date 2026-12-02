@@ -36,6 +36,16 @@ settings. Initialize the staging state, then set the staging cron expression in
 test calendar, including a bulletin with an image. Restore the staging schedule
 to an empty list when the check is complete.
 
+## Reading the end-of-run log
+
+Each completed run logs one line made only of counts and fixed reason codes:
+
+`Harvest summary created=0 processed=0 rss_failed=0 item_failed=0 feed_failed=0 deferred=0 status=clean reasons=none`
+
+- `created=0` with `status=clean` means no failure or deferral was observed. It does not prove every source notice reached the harvester.
+- `status=attention` lists the reason codes: `rss_failed` (feed fetch or parse), `item_failed` (a notice or saved plan failed this run), `feed_failed` (any other feed-level error), `deferred` (left for the next run by the attempt or time budget).
+- Counts stay visible when some events were created. Retry behavior is unchanged.
+
 ## State initialization and production cutover
 
 Production started with the `bbs28` watermark set to `84558`, the last processed
