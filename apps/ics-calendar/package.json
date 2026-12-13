@@ -28,13 +28,13 @@
 	"devDependencies": {
 		"@biomejs/biome": "^2.6.10",
 		"@cloudflare/workers-types": "^5.20261110.1",
-		"@types/node": "^26.6.11",
+		"@types/node": "^26.6.12",
 		"@vitest/coverage-v8": "^5.1.2",
 		"@vitest/ui": "^5.0.1",
 		"husky": "^9.1.7",
-		"jsdom": "^31.0.1",
+		"jsdom": "^31.1.0",
 		"typescript": "^7.0.2",
 		"vitest": "^5.0.1",
-		"wrangler": "^4.170.0"
+		"wrangler": "^4.173.0"
 	}
 }
