@@ -13,16 +13,16 @@ Six named workflows. Start each session by identifying which workflow applies.
 5. **QA** — delegate to `feature-dev:code-reviewer` (mandatory). Pass: list of files modified + the Sprint Contract.
 6. **Evaluate** — for changes >30 min in scope, delegate to `feature-dev:code-explorer` for an independent product evaluation against the Sprint Contract's acceptance criteria. For small solo changes (<30 min), self-evaluate with the checklist in `docs/eval-criteria.md`.
 
-Permitted side-effects: write/edit `src/`, `test/`, `docs/`, `backlog.md`. Do not push; do not merge.
+Permitted side-effects: write/edit `src/`, `test/`, `docs/`; use the agent-home `task-next` GitHub backend to select and claim work through GitHub issues labeled `task-queue`. Do not push; do not merge.
 
 ## `plan` — Scope and decompose work
 
 1. Read `docs/architecture.md` to understand current module boundaries.
 2. Read the relevant source files (delegate to Explore agent if >3 files touched).
 3. Write a Sprint Contract to `tasks.md` (create if absent, using schema in `references/tasks-template.md` from harness-init skill).
-4. Update `backlog.md` to set the chosen item to `[>]`.
+4. Select and claim the chosen open GitHub issue labeled `task-queue` through the agent-home `task-next` GitHub backend.
 
-Permitted side-effects: write `tasks.md`, update `backlog.md`.
+Permitted side-effects: write `tasks.md`; select and claim work through the agent-home `task-next` GitHub backend.
 
 ## `draft` — Write or update documentation
 
