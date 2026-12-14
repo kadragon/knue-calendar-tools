@@ -51,11 +51,11 @@ Produce a Sprint Contract before writing code. Store it in `tasks.md` when a spr
 2. Run `npm test` — coverage thresholds are a hard pass/fail.
 3. Spot-check one golden-path run in dev mode (if scope touches `run()`).
 4. Report findings as: **[PASS]**, **[FAIL: reason]**, or **[PARTIAL: what's missing]** per AC.
-5. Structural fixes (missing import, typo) may be applied directly. Behavioral gaps go to `backlog.md` as new items.
+5. Structural fixes (missing import, typo) may be applied directly. Record behavioral gaps as new GitHub issues labeled `task-queue` through the agent-home `task-next` GitHub backend.
 
 ## Self-Deception Countermeasures
 
 - Do not evaluate your own implementation. Delegate to a sub-agent.
 - If all ACs pass trivially, the ACs are too weak — revise them.
 - "Tests pass" is necessary but not sufficient. ACs must include at least one observable runtime outcome.
-- If you're tempted to mark an AC as "partial but close enough," treat it as FAIL and add the gap to backlog.
+- If you're tempted to mark an AC as "partial but close enough," treat it as FAIL and record the gap as a GitHub issue labeled `task-queue` through the agent-home `task-next` GitHub backend.

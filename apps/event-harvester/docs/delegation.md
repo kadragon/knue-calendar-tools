@@ -69,7 +69,7 @@ Sub-agents start with zero context. Pass file paths, not inline content.
 - `docs/architecture.md`
 - The Sprint Contract acceptance criteria
 
-**Expected output:** Pass/fail with specific line-level findings. Structural fixes (typos, missing imports) can be applied directly. Behavioral changes go to `backlog.md`.
+**Expected output:** Pass/fail with specific line-level findings. Structural fixes (typos, missing imports) can be applied directly. Record behavioral changes as GitHub issues labeled `task-queue` through the agent-home `task-next` GitHub backend.
 
 ### codex:rescue (same failure 2×)
 
