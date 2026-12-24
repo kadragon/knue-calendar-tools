@@ -22,6 +22,7 @@ export const CALENDAR_CONFIG = {
 
 export const REQUEST_CONFIG = {
 	userAgent: "KNUE-ICS-Calendar/1.0.0",
+	timeoutMs: 10_000,
 } as const;
 
 export const CACHE_CONFIG = {

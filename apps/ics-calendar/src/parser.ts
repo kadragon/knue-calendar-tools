@@ -31,7 +31,8 @@ const isHoliday = (title: string): boolean =>
 /**
  * 주어진 연도에 대한 학사 일정을 파싱합니다.
  * @param {number} currentYear - 파싱할 연도.
- * @returns {Promise<Event[]>} 학사 일정을 담은 객체 배열.
+ * @returns {Promise<Event[]>} 학사 일정을 담은 객체 배열. 일정이 없으면 빈 배열.
+ * @throws 요청 실패, HTTP 오류, 시간 초과 시. 빈 연도와 실패한 연도를 구분하기 위함.
  */
 export async function getEventsFromSite(currentYear: number): Promise<Event[]> {
 	const url = `https://www.knue.ac.kr/www/selectSchdleWebList.do?key=542&searchY=${currentYear}&searchM=3`; // Start from March for academic year
@@ -42,6 +43,7 @@ export async function getEventsFromSite(currentYear: number): Promise<Event[]> {
 			headers: {
 				"User-Agent": REQUEST_CONFIG.userAgent,
 			},
+			signal: AbortSignal.timeout(REQUEST_CONFIG.timeoutMs),
 		});
 
 		if (!res.ok) {
@@ -130,6 +132,6 @@ export async function getEventsFromSite(currentYear: number): Promise<Event[]> {
 			error: message,
 			url,
 		});
-		return [];
+		throw error;
 	}
 }

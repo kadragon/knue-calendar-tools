@@ -118,7 +118,7 @@ describe("Main Worker Handler", () => {
 		});
 
 		it.each(["KV", "HTTP cache"])(
-			"should send only validators in a 304 from %s",
+			"should send the validators and cache lifetime of the 200 in a 304 from %s",
 			async (source) => {
 				const updatedAt = new Date();
 				await kvStore.put("latest", "BEGIN:VCALENDAR\nEND:VCALENDAR", {
@@ -141,6 +141,7 @@ describe("Main Worker Handler", () => {
 
 				expect(response.status).toBe(304);
 				expect(Object.fromEntries(response.headers)).toEqual({
+					"cache-control": "public, max-age=86400",
 					etag: "test-etag",
 					"last-modified": updatedAt.toUTCString(),
 				});
@@ -278,6 +279,64 @@ describe("Main Worker Handler", () => {
 			expect(response.headers.get("last-modified")).toBe(oldDate.toUTCString());
 			expect(response.headers.get("cache-control")).toBe("public, max-age=60");
 		});
+
+		it("should send the short cache lifetime in a 304 for a stale calendar", async () => {
+			await kvStore.put("latest", "BEGIN:VCALENDAR\nEND:VCALENDAR", {
+				metadata: {
+					updatedAt: new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString(),
+					etag: "stale-etag",
+				},
+			});
+			const { getEventsFromSite } = await import("../src/parser.js");
+			vi.mocked(getEventsFromSite).mockRejectedValueOnce(
+				new Error("Parser error"),
+			);
+
+			const response = await worker.fetch(
+				createMockRequest("https://example.com/calendar.ics", {
+					"if-none-match": "stale-etag",
+				}),
+				env,
+				ctx,
+			);
+
+			expect(response.status).toBe(304);
+			expect(response.headers.get("cache-control")).toBe("public, max-age=60");
+		});
+
+		it.each(["empty", "expired"])(
+			"should serve the generated calendar when storing it over an %s KV fails",
+			async (state) => {
+				if (state === "expired") {
+					await kvStore.put("latest", "BEGIN:VCALENDAR\nstale\nEND:VCALENDAR", {
+						metadata: {
+							updatedAt: new Date(
+								Date.now() - 25 * 60 * 60 * 1000,
+							).toISOString(),
+							etag: "stale-etag",
+						},
+					});
+				}
+				vi.spyOn(kvStore, "put").mockRejectedValue(new Error("KV put failed"));
+				const errorLog = vi
+					.spyOn(console, "error")
+					.mockImplementation(() => {});
+
+				const response = await worker.fetch(
+					createMockRequest("https://example.com/calendar.ics"),
+					env,
+					ctx,
+				);
+
+				expect(response.status).toBe(200);
+				expect(await response.text()).toContain("개강일");
+				expect(response.headers.get("cache-control")).toBe(
+					"public, max-age=86400",
+				);
+				expect(JSON.stringify(errorLog.mock.calls)).toContain("KV put failed");
+				errorLog.mockRestore();
+			},
+		);
 
 		it("should return 503 when no cache and generation fails", async () => {
 			// Mock parser to fail

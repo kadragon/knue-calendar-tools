@@ -6,10 +6,12 @@ import { getCacheStatus } from "./utils/status";
 
 const cacheRequest = new Request(CACHE_KEY);
 
-const buildIcsResponse = (
-	{ ics, etag, stale }: LatestCalendar,
-	lastModified: string,
-): Response => {
+const buildIcsResponse = ({
+	ics,
+	etag,
+	updatedAt,
+	stale,
+}: LatestCalendar): Response => {
 	// If serving stale data, use a much shorter cache duration
 	const maxAge = stale ? 60 : CACHE_CONFIG.maxAge;
 	return new Response(ics, {
@@ -18,17 +20,18 @@ const buildIcsResponse = (
 			"cache-control": `public, max-age=${maxAge}`,
 			"content-disposition": 'attachment; filename="events.ics"',
 			etag,
-			"last-modified": lastModified,
+			"last-modified": new Date(updatedAt).toUTCString(),
 		},
 	});
 };
 
-const buildNotModifiedResponse = (
-	etag: string,
-	lastModified: string | null,
-): Response => {
-	const headers = new Headers({ etag });
-	if (lastModified) headers.set("last-modified", lastModified);
+/** Without cache-control, a client keeps the lifetime of the 200 it stored earlier. */
+const buildNotModifiedResponse = (icsResponse: Response): Response => {
+	const headers = new Headers();
+	for (const name of ["etag", "last-modified", "cache-control"]) {
+		const value = icsResponse.headers.get(name);
+		if (value) headers.set(name, value);
+	}
 	return new Response(null, { status: 304, headers });
 };
 
@@ -52,10 +55,7 @@ export default {
 					const cachedEtag = cachedResponse.headers.get("etag");
 					if (cachedEtag && ifNoneMatch === cachedEtag) {
 						log("info", "Returning 304 Not Modified (HTTP cache hit)");
-						return buildNotModifiedResponse(
-							cachedEtag,
-							cachedResponse.headers.get("last-modified"),
-						);
+						return buildNotModifiedResponse(cachedResponse);
 					}
 					log("info", "Serving ICS file from HTTP cache");
 					return cachedResponse;
@@ -69,14 +69,12 @@ export default {
 					});
 				}
 
-				const lastModified = new Date(calendar.updatedAt).toUTCString();
-
+				const icsResponse = buildIcsResponse(calendar);
 				if (ifNoneMatch === calendar.etag) {
 					log("info", "Returning 304 Not Modified");
-					return buildNotModifiedResponse(calendar.etag, lastModified);
+					return buildNotModifiedResponse(icsResponse);
 				}
 
-				const icsResponse = buildIcsResponse(calendar, lastModified);
 				await caches.default.put(cacheRequest, icsResponse.clone());
 
 				log("info", "Serving ICS file");
