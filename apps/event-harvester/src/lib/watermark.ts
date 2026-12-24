@@ -1,6 +1,11 @@
+/** NaN unless the id is entirely digits: a fallback UUID can start with a digit. */
+function numericId(itemId: string): number {
+  return /^\d+$/.test(itemId) ? Number(itemId) : Number.NaN;
+}
+
 /** True when the stored watermark already covers the item. Never true for a non-numeric id. */
 export function isCovered(itemId: string, watermark: number): boolean {
-  return Number.parseInt(itemId, 10) <= watermark;
+  return numericId(itemId) <= watermark;
 }
 
 /**
@@ -17,13 +22,13 @@ export class WatermarkTracker {
 
   /** The item needs no further run: completed, already recorded, or given up. */
   handled(itemId: string): void {
-    const id = Number.parseInt(itemId, 10);
+    const id = numericId(itemId);
     if (Number.isFinite(id)) this.newestHandled = Math.max(this.newestHandled, id);
   }
 
   /** The item must be read again next run. */
   retry(itemId: string): void {
-    const id = Number.parseInt(itemId, 10);
+    const id = numericId(itemId);
     if (Number.isFinite(id)) this.oldestRetry = Math.min(this.oldestRetry, id);
   }
 

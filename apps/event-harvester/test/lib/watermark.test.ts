@@ -19,6 +19,8 @@ describe('WatermarkTracker', () => {
     { name: 'the retry is older than a handled item', handled: ['12'], retry: ['11', '9'], expected: 8, warns: true },
     { name: 'the retry leaves no positive id', handled: ['2'], retry: ['1'], expected: null, warns: true },
     { name: 'ids are not numeric', handled: ['abc'], retry: ['xyz'], expected: null, warns: false },
+    { name: 'a handled id only starts with digits', handled: ['10', '99abc'], retry: [], expected: 10, warns: false },
+    { name: 'a retried id only starts with digits', handled: ['10'], retry: ['5-uuid'], expected: 10, warns: false },
   ])('resolves $expected when $name', ({ handled, retry, expected, warns }) => {
     const tracker = new WatermarkTracker();
     handled.forEach((id) => tracker.handled(id));
@@ -44,6 +46,11 @@ describe('isCovered', () => {
     ['100', true],
     ['101', false],
     ['abc', false],
+    ['99abc', false],
+    ['9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d', false],
+    [' 99', false],
+    ['-1', false],
+    ['', false],
   ])('compares %s with a watermark of 100', (id, expected) => {
     expect(isCovered(id, 100)).toBe(expected);
   });
