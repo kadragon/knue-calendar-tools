@@ -148,5 +148,18 @@ describe("Worker Cache Integration", () => {
 			expect(response.status).toBe(status);
 			expect(response.headers.get("etag")).toBe('"abc"');
 		});
+
+		it.each([
+			["HEAD", 304],
+			["POST", 200],
+		])("answers a %s with %i", async (method, status) => {
+			const response = await worker.fetch(
+				new Request(url, { method, headers: { "if-none-match": "*" } }),
+				env,
+				ctx,
+			);
+
+			expect(response.status).toBe(status);
+		});
 	});
 });

@@ -49,7 +49,10 @@ export default {
 				});
 			}
 			if (url.pathname.endsWith(".ics")) {
-				const ifNoneMatch = req.headers.get("if-none-match");
+				// A 304 is only valid for GET and HEAD
+				const ifNoneMatch = ["GET", "HEAD"].includes(req.method)
+					? req.headers.get("if-none-match")
+					: null;
 
 				// The calendar may still be in KV, so a failed cache read counts as a miss
 				let cachedResponse: Response | undefined;
