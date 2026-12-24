@@ -20,3 +20,16 @@ export async function hashText(text: string): Promise<string> {
 export async function generateEtag(data: string): Promise<string> {
 	return `"${await hashText(data)}"`;
 }
+
+/**
+ * True when an If-None-Match header names the ETag: `*`, or a list with an entry that
+ * equals it apart from the weak prefix. A quoted tag may contain a comma.
+ */
+export function matchesIfNoneMatch(
+	ifNoneMatch: string | null,
+	etag: string,
+): boolean {
+	const opaqueTag = (tag: string) => tag.replace(/^W\//, "");
+	const tags = ifNoneMatch?.match(/(?:W\/)?"[^"]*"|[^\s,]+/g) ?? [];
+	return tags.some((tag) => tag === "*" || opaqueTag(tag) === opaqueTag(etag));
+}

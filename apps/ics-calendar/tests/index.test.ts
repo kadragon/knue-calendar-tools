@@ -373,6 +373,22 @@ describe("Main Worker Handler", () => {
 			errorLog.mockRestore();
 		});
 
+		it("should serve the calendar when reading the HTTP cache fails", async () => {
+			vi.spyOn(caches.default, "match").mockRejectedValue(
+				new Error("cache match failed"),
+			);
+			const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+
+			const response = await worker.fetch(createMockRequest(), env, ctx);
+
+			expect(response.status).toBe(200);
+			expect(await response.text()).toContain("개강일");
+			expect(JSON.stringify(errorLog.mock.calls)).toContain(
+				"cache match failed",
+			);
+			errorLog.mockRestore();
+		});
+
 		it("should return 503 when no cache and generation fails", async () => {
 			// Mock parser to fail
 			const { getEventsFromSite } = await import("../src/parser.js");

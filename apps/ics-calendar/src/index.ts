@@ -1,6 +1,7 @@
 import { CACHE_CONFIG, CACHE_KEY } from "./constants";
 import { type LatestCalendar, loadLatestCalendar } from "./latest-calendar";
 import type { Env } from "./types";
+import { matchesIfNoneMatch } from "./utils/etag";
 import { log } from "./utils/logger";
 import { getCacheStatus } from "./utils/status";
 
@@ -48,12 +49,23 @@ export default {
 				});
 			}
 			if (url.pathname.endsWith(".ics")) {
-				const ifNoneMatch = req.headers.get("if-none-match");
+				// A 304 is only valid for GET and HEAD
+				const ifNoneMatch = ["GET", "HEAD"].includes(req.method)
+					? req.headers.get("if-none-match")
+					: null;
 
-				const cachedResponse = await caches.default.match(cacheRequest);
+				// The calendar may still be in KV, so a failed cache read counts as a miss
+				let cachedResponse: Response | undefined;
+				try {
+					cachedResponse = await caches.default.match(cacheRequest);
+				} catch (err: unknown) {
+					log("error", "Failed to read the ICS response from the HTTP cache", {
+						error: err instanceof Error ? err.message : String(err),
+					});
+				}
 				if (cachedResponse) {
 					const cachedEtag = cachedResponse.headers.get("etag");
-					if (cachedEtag && ifNoneMatch === cachedEtag) {
+					if (cachedEtag && matchesIfNoneMatch(ifNoneMatch, cachedEtag)) {
 						log("info", "Returning 304 Not Modified (HTTP cache hit)");
 						return buildNotModifiedResponse(cachedResponse);
 					}
@@ -70,7 +82,7 @@ export default {
 				}
 
 				const icsResponse = buildIcsResponse(calendar);
-				if (ifNoneMatch === calendar.etag) {
+				if (matchesIfNoneMatch(ifNoneMatch, calendar.etag)) {
 					log("info", "Returning 304 Not Modified");
 					return buildNotModifiedResponse(icsResponse);
 				}

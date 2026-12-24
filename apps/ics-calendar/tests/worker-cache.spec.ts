@@ -114,4 +114,52 @@ describe("Worker Cache Integration", () => {
 		expect(response.headers.get("last-modified")).toBeDefined();
 		expect(response.headers.get("etag")).toBeDefined();
 	});
+
+	describe.each(["KV", "edge cache"])("If-None-Match against %s", (source) => {
+		const url = "https://example.com/events.ics";
+
+		beforeEach(async () => {
+			await kv.put("latest", "BEGIN:VCALENDAR\nEND:VCALENDAR", {
+				metadata: { updatedAt: new Date().toISOString(), etag: '"abc"' },
+			});
+			if (source === "edge cache") {
+				await worker.fetch(createMockRequest(url), env, ctx);
+				kv.clear();
+			}
+		});
+
+		it.each([
+			['"abc"', 304],
+			['W/"abc"', 304],
+			['"old", "abc"', 304],
+			['"old",W/"abc"', 304],
+			['"with, comma", "abc"', 304],
+			["*", 304],
+			['"old", W/"older"', 200],
+			['"x, abc"', 200],
+			['"*"', 200],
+		])("answers %s with %i", async (ifNoneMatch, status) => {
+			const response = await worker.fetch(
+				createMockRequest(url, { "if-none-match": ifNoneMatch }),
+				env,
+				ctx,
+			);
+
+			expect(response.status).toBe(status);
+			expect(response.headers.get("etag")).toBe('"abc"');
+		});
+
+		it.each([
+			["HEAD", 304],
+			["POST", 200],
+		])("answers a %s with %i", async (method, status) => {
+			const response = await worker.fetch(
+				new Request(url, { method, headers: { "if-none-match": "*" } }),
+				env,
+				ctx,
+			);
+
+			expect(response.status).toBe(status);
+		});
+	});
 });
