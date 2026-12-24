@@ -48,7 +48,7 @@ const extractKvData = async (
 });
 
 /**
- * Generate ICS from site and save to KV
+ * Generate ICS from site and save to KV. Throws only when generation fails.
  */
 const generateAndSaveIcs = async (env: Env): Promise<CalendarSnapshot> => {
 	log("info", "Generating ICS on-demand");
@@ -71,21 +71,27 @@ const generateAndSaveIcs = async (env: Env): Promise<CalendarSnapshot> => {
 	const updatedAt = new Date().toISOString();
 	const etag = await generateEtag(icsString);
 
-	// Save to KV with metadata
-	await env.KNUE_CAL_KV.put("latest", icsString, {
-		metadata: {
-			updatedAt,
-			etag,
-		},
-	});
+	// The calendar is complete, so a failed write must not discard it
+	try {
+		await env.KNUE_CAL_KV.put("latest", icsString, {
+			metadata: {
+				updatedAt,
+				etag,
+			},
+		});
+		log("info", "ICS generated and saved to KV");
+	} catch (err: unknown) {
+		log("error", "Failed to store the generated ICS in KV", {
+			error: err instanceof Error ? err.message : String(err),
+		});
+	}
 
-	log("info", "ICS generated and saved to KV");
 	return { ics: icsString, etag, updatedAt };
 };
 
 /**
  * Return the calendar to serve: the stored copy while it is within its TTL, otherwise a
- * newly generated and stored one, otherwise the expired copy marked `stale`.
+ * newly generated one, otherwise the expired copy marked `stale`.
  * Returns null when generation fails and nothing is stored. A KV read error is thrown.
  */
 export async function loadLatestCalendar(
