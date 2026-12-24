@@ -75,7 +75,14 @@ export default {
 					return buildNotModifiedResponse(icsResponse);
 				}
 
-				await caches.default.put(cacheRequest, icsResponse.clone());
+				// The calendar is ready, so a failed cache write must not turn it into a 500
+				try {
+					await caches.default.put(cacheRequest, icsResponse.clone());
+				} catch (err: unknown) {
+					log("error", "Failed to store the ICS response in the HTTP cache", {
+						error: err instanceof Error ? err.message : String(err),
+					});
+				}
 
 				log("info", "Serving ICS file");
 				return icsResponse;
