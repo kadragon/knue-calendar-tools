@@ -495,6 +495,103 @@ describe('Integration Tests', () => {
       });
     });
 
+    describe('state failure on one item', () => {
+      const today = new Date().toISOString().slice(0, 10);
+      const item = (id: string): RssItem => ({
+        id, title: `행사 ${id}`, link: `https://www.knue.ac.kr/notice/${id}`,
+        pubDate: today, descriptionHtml: '<p>본문</p>',
+      });
+      const record = (nttNo: string) => ({
+        eventId: '', nttNo, processedAt: today, hash: '', feedId: NOTICE_FEED.id,
+      });
+      const completedIds = () => vi.mocked(completeItem).mock.calls.map((call) => call[2]);
+      const storageDown = new Error('storage down');
+
+      beforeEach(() => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        vi.mocked(fetch).mockImplementation(async () => new Response('<rss/>'));
+        vi.mocked(parseRss).mockReturnValue([item('103'), item('102'), item('101')]);
+        vi.mocked(generateSummary).mockResolvedValue({
+          summary: '요약', highlights: [], actionItems: [], links: [],
+        });
+        vi.mocked(generateEventInfos).mockResolvedValue([]);
+      });
+
+      it.each([
+        ['the processed record read', () => {
+          vi.mocked(getProcessedRecord).mockImplementation(async (_env, _feed, nttNo) => {
+            if (nttNo === '102') throw storageDown;
+            return null;
+          });
+        }],
+        ['the failure count read', () => {
+          vi.mocked(getItemFailureCount).mockImplementation(async (_env, _feed, nttNo) => {
+            if (nttNo === '102') throw storageDown;
+            return 0;
+          });
+        }],
+        ['the failure count reset', () => {
+          vi.mocked(getProcessedRecord).mockImplementation(async (_env, _feed, nttNo) =>
+            nttNo === '102' ? record(nttNo) : null,
+          );
+          vi.mocked(clearItemFailureCount).mockRejectedValue(storageDown);
+        }],
+        ['the failure count write', () => {
+          vi.mocked(generateEventInfos).mockImplementation(async (_env, { id }) => {
+            if (id === '102') throw new AiResponseParseError('Failed to parse event JSON');
+            return [];
+          });
+          vi.mocked(recordItemFailure).mockRejectedValue(storageDown);
+        }],
+      ])('processes the other items when %s fails', async (_call, breakState) => {
+        breakState();
+
+        const stats = await run(mockEnv, [NOTICE_FEED]);
+
+        expect(completedIds()).toEqual(['103', '101']);
+        expect(stats).toEqual({
+          processed: 2, created: 0, rssFailed: 0, itemFailed: 1, feedFailed: 0, deferred: 0,
+        });
+        expect(updateMaxProcessedId).toHaveBeenCalledExactlyOnceWith(mockEnv, NOTICE_FEED.id, '101');
+      });
+
+      it('makes no AI or calendar call for the items after the lease is lost', async () => {
+        const event = { title: '행사', description: '', startDate: today, endDate: today };
+        vi.mocked(generateEventInfos).mockResolvedValue([event]);
+        vi.mocked(createEvent).mockImplementation(async (...args) => ({ id: args[6]! }));
+        let leaseLost = false;
+        const fenced = <T>(value: T) => async () => {
+          if (leaseLost) throw new Error('Harvester lease is no longer valid');
+          return value;
+        };
+        vi.mocked(getProcessedRecord).mockImplementation(fenced(null));
+        vi.mocked(getItemFailureCount).mockImplementation(fenced(0));
+        vi.mocked(updateMaxProcessedId).mockImplementation(fenced(undefined));
+        vi.mocked(completeItem).mockImplementation(async () => {
+          leaseLost = true;
+        });
+
+        const stats = await run(mockEnv, [NOTICE_FEED]);
+
+        expect(generateSummary).toHaveBeenCalledTimes(1);
+        expect(generateEventInfos).toHaveBeenCalledTimes(1);
+        expect(createEvent).toHaveBeenCalledTimes(1);
+        expect(stats.feedFailed).toBe(1);
+      });
+
+      it('still stops at a covered item, without holding the watermark for it', async () => {
+        vi.mocked(getMaxProcessedId).mockResolvedValue(102);
+        vi.mocked(clearItemFailureCount).mockRejectedValue(storageDown);
+
+        const stats = await run(mockEnv, [NOTICE_FEED]);
+
+        expect(clearItemFailureCount).toHaveBeenCalledExactlyOnceWith(mockEnv, NOTICE_FEED.id, '102');
+        expect(stats).toMatchObject({ processed: 1, itemFailed: 1, feedFailed: 0 });
+        expect(updateMaxProcessedId).toHaveBeenCalledExactlyOnceWith(mockEnv, NOTICE_FEED.id, '103');
+      });
+    });
+
     it('skips items already processed (below maxProcessedId)', async () => {
       const mockItems: RssItem[] = [
         {
