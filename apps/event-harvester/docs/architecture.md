@@ -33,9 +33,10 @@ the same snapshot as an idempotent retry.
    metadata. Persist confirmed results after each insert.
 5. Atomically record completion and clear pending state. Send Telegram notifications
    after completion. Notification delivery is best effort.
-6. Advance the watermark only past handled items. Runtime or item budget
-   exhaustion defers work. Retry older pending plans first and reserve part of
-   the run for new RSS items.
+6. Advance the watermark only past handled items. A failed post without a numeric
+   ID leaves it unchanged for that run, unless its plan was already saved when the
+   run started. Runtime or item budget exhaustion defers work. Retry older pending
+   plans first and reserve part of the run for new RSS items.
 
 ## Integrations
 

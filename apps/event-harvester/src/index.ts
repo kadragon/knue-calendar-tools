@@ -393,7 +393,7 @@ async function runFeed(
   for (const [index, { nttNo, plan }] of plans.entries()) {
     pending.add(nttNo);
     if (index >= MAX_PENDING_RETRIES_PER_FEED || !claimAttempt(budget)) {
-      watermark.retry(nttNo);
+      watermark.retrySavedPlan(nttNo);
       deferredCount += 1;
       continue;
     }
@@ -405,7 +405,7 @@ async function runFeed(
     } catch (error) {
       console.error(`Failed to resume item ${nttNo} (feed=${feed.id})`, error);
       itemFailed += 1;
-      watermark.retry(nttNo);
+      watermark.retrySavedPlan(nttNo);
     }
   }
 

@@ -20,7 +20,7 @@ describe('WatermarkTracker', () => {
     { name: 'the retry leaves no positive id', handled: ['2'], retry: ['1'], expected: null, warns: true },
     { name: 'ids are not numeric', handled: ['abc'], retry: ['xyz'], expected: null, warns: false },
     { name: 'a handled id only starts with digits', handled: ['10', '99abc'], retry: [], expected: 10, warns: false },
-    { name: 'a retried id only starts with digits', handled: ['10'], retry: ['5-uuid'], expected: 10, warns: false },
+    { name: 'a retried id only starts with digits', handled: ['10'], retry: ['5-uuid'], expected: null, warns: true },
   ])('resolves $expected when $name', ({ handled, retry, expected, warns }) => {
     const tracker = new WatermarkTracker();
     handled.forEach((id) => tracker.handled(id));
@@ -28,6 +28,15 @@ describe('WatermarkTracker', () => {
 
     expect(tracker.resolve('bbs28')).toBe(expected);
     expect(warn).toHaveBeenCalledTimes(warns ? 1 : 0);
+  });
+
+  it('advances past a saved plan without a numeric id', () => {
+    const tracker = new WatermarkTracker();
+    tracker.handled('12');
+    tracker.retrySavedPlan('abc');
+
+    expect(tracker.resolve('bbs28')).toBe(12);
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it('still reports a held watermark when the run stopped early', () => {
