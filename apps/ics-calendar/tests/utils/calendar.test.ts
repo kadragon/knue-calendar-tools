@@ -3,8 +3,8 @@ import { createCalendarWithEvents } from "../../src/utils/calendar";
 import { mockEvents, mockLongEvent } from "../helpers/mocks";
 
 describe("Calendar Utility", () => {
-	it("should create calendar with basic events", () => {
-		const calendar = createCalendarWithEvents(mockEvents);
+	it("should create calendar with basic events", async () => {
+		const calendar = await createCalendarWithEvents(mockEvents);
 
 		expect(calendar.name()).toBe("한국교원대학교 학사 일정");
 		expect(calendar.timezone()).toBe("Asia/Seoul");
@@ -14,9 +14,9 @@ describe("Calendar Utility", () => {
 		expect(events).toHaveLength(4); // 개강일(1) + 중간고사(1) + 기말고사 기간 split(2)
 	});
 
-	it("should create single event for short duration events", () => {
+	it("should create single event for short duration events", async () => {
 		const shortEvent = mockEvents[0]; // Single day event
-		const calendar = createCalendarWithEvents([shortEvent]);
+		const calendar = await createCalendarWithEvents([shortEvent]);
 
 		const events = calendar.events();
 		expect(events).toHaveLength(1);
@@ -26,8 +26,8 @@ describe("Calendar Utility", () => {
 		expect(event.allDay()).toBe(true);
 	});
 
-	it("should split long duration events into start and end events", () => {
-		const calendar = createCalendarWithEvents([mockLongEvent]);
+	it("should split long duration events into start and end events", async () => {
+		const calendar = await createCalendarWithEvents([mockLongEvent]);
 
 		const events = calendar.events();
 		expect(events).toHaveLength(2); // Split into start and end events
@@ -43,14 +43,14 @@ describe("Calendar Utility", () => {
 		expect(endEvent.allDay()).toBe(true);
 	});
 
-	it("should handle events with exactly 3 days duration", () => {
+	it("should handle events with exactly 3 days duration", async () => {
 		const threeDayEvent = {
 			start: new Date("2024-06-01"),
 			end: new Date("2024-06-03"),
 			title: "3일 이벤트",
 		};
 
-		const calendar = createCalendarWithEvents([threeDayEvent]);
+		const calendar = await createCalendarWithEvents([threeDayEvent]);
 		const events = calendar.events();
 
 		// 3 days or less should be single event
@@ -58,35 +58,35 @@ describe("Calendar Utility", () => {
 		expect(events[0].summary()).toBe("3일 이벤트");
 	});
 
-	it("should handle events with more than 3 days duration", () => {
+	it("should handle events with more than 3 days duration", async () => {
 		const fourDayEvent = {
 			start: new Date("2024-06-01"),
 			end: new Date("2024-06-05"),
 			title: "4일 이벤트",
 		};
 
-		const calendar = createCalendarWithEvents([fourDayEvent]);
+		const calendar = await createCalendarWithEvents([fourDayEvent]);
 		const events = calendar.events();
 
 		// More than 3 days should be split
 		expect(events).toHaveLength(2);
 	});
 
-	it("should handle empty events array", () => {
-		const calendar = createCalendarWithEvents([]);
+	it("should handle empty events array", async () => {
+		const calendar = await createCalendarWithEvents([]);
 
 		expect(calendar.events()).toHaveLength(0);
 		expect(calendar.name()).toBe("한국교원대학교 학사 일정");
 	});
 
-	it("should format end date correctly in start event summary", () => {
+	it("should format end date correctly in start event summary", async () => {
 		const testEvent = {
 			start: new Date("2024-03-01"),
 			end: new Date("2024-08-15"),
 			title: "테스트 기간",
 		};
 
-		const calendar = createCalendarWithEvents([testEvent]);
+		const calendar = await createCalendarWithEvents([testEvent]);
 		const events = calendar.events();
 
 		const startEvent = events[0];
@@ -94,5 +94,18 @@ describe("Calendar Utility", () => {
 
 		const endEvent = events[1];
 		expect(endEvent.summary()).toBe("테스트 기간 종료 (3. 1.~)");
+	});
+
+	it("should give each event the same UID on every generation", async () => {
+		const uids = async () =>
+			(await createCalendarWithEvents([...mockEvents, mockLongEvent]))
+				.events()
+				.map((event) => event.id());
+
+		const first = await uids();
+
+		expect(await uids()).toEqual(first);
+		// 2 short events and 2 split ones: the parts of a split must differ too
+		expect(new Set(first).size).toBe(6);
 	});
 });

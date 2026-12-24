@@ -338,6 +338,27 @@ describe("Main Worker Handler", () => {
 			},
 		);
 
+		it("should keep the ETag when unchanged events are regenerated later", async () => {
+			vi.useFakeTimers({ toFake: ["Date"] });
+			try {
+				const generateAt = async (time: string) => {
+					vi.setSystemTime(new Date(time));
+					kvStore.clear();
+					cacheRestore.restore();
+					cacheRestore = installMockCaches();
+					return worker.fetch(createMockRequest(), env, ctx);
+				};
+
+				const first = await generateAt("2024-04-01T03:00:00Z");
+				const second = await generateAt("2024-04-02T04:05:06Z");
+
+				expect(second.headers.get("etag")).toBe(first.headers.get("etag"));
+				expect(await second.text()).toBe(await first.text());
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
 		it("should return 503 when no cache and generation fails", async () => {
 			// Mock parser to fail
 			const { getEventsFromSite } = await import("../src/parser.js");

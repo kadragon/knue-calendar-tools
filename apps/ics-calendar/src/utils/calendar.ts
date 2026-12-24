@@ -1,14 +1,35 @@
 import { ICalCalendar } from "ical-generator";
 import { CALENDAR_CONFIG } from "../constants";
 import type { Event } from "../types";
+import { hashText } from "./etag";
+
+// A generation-time DTSTAMP would change the ETag on every run. A fixed one is safe
+// because the UID covers the title and dates, so a revised event gets a new UID.
+const EVENT_STAMP = new Date("2026-01-01T00:00:00Z");
+
+/** Same event and part, same UID: calendar apps match events by it. */
+const createUid = async (
+	event: Event,
+	part: "whole" | "start" | "end",
+): Promise<string> =>
+	hashText(
+		[
+			event.start.toISOString(),
+			event.end.toISOString(),
+			part,
+			event.title,
+		].join("|"),
+	);
 
 /**
  * Creates an iCal calendar with event processing logic
  */
-export function createCalendarWithEvents(events: Event[]): ICalCalendar {
+export async function createCalendarWithEvents(
+	events: Event[],
+): Promise<ICalCalendar> {
 	const calendar = new ICalCalendar(CALENDAR_CONFIG);
 
-	events.forEach((event) => {
+	for (const event of events) {
 		const diffTime = Math.abs(event.end.getTime() - event.start.getTime());
 		const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
 
@@ -22,6 +43,8 @@ export function createCalendarWithEvents(events: Event[]): ICalCalendar {
 			startEventEnd.setDate(startEventEnd.getDate() + 1);
 
 			calendar.createEvent({
+				id: await createUid(event, "start"),
+				stamp: EVENT_STAMP,
 				start: event.start,
 				end: startEventEnd,
 				summary: `${event.title} 시작 (~${endDateFormat}.)`,
@@ -33,6 +56,8 @@ export function createCalendarWithEvents(events: Event[]): ICalCalendar {
 			endEventEnd.setDate(endEventEnd.getDate() + 1);
 
 			calendar.createEvent({
+				id: await createUid(event, "end"),
+				stamp: EVENT_STAMP,
 				start: event.end,
 				end: endEventEnd,
 				summary: `${event.title} 종료 (${startDateFormat}.~)`,
@@ -44,13 +69,15 @@ export function createCalendarWithEvents(events: Event[]): ICalCalendar {
 			eventEnd.setDate(eventEnd.getDate() + 1);
 
 			calendar.createEvent({
+				id: await createUid(event, "whole"),
+				stamp: EVENT_STAMP,
 				start: event.start,
 				end: eventEnd,
 				summary: event.title,
 				allDay: true,
 			});
 		}
-	});
+	}
 
 	return calendar;
 }
