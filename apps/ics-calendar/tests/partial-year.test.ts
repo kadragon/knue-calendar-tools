@@ -14,7 +14,12 @@ vi.mock("../src/utils/academic-year", () => ({
 }));
 
 // The parser is real here: only the site request is stubbed.
-describe.each([2024, 2023])("when academic year %i fails to load", (failed) => {
+describe.each([
+	[2024, "an HTTP error", 500],
+	[2023, "an HTTP error", 500],
+	[2024, "a page without the calendar", 200],
+	[2023, "a page without the calendar", 200],
+])("when academic year %i answers with %s", (failed, _answer, status) => {
 	let kv: MockKVNamespace;
 	let env: Env;
 	let cacheRestore: { restore(): void };
@@ -25,7 +30,7 @@ describe.each([2024, 2023])("when academic year %i fails to load", (failed) => {
 		cacheRestore = installMockCaches();
 		vi.stubGlobal("fetch", async (url: string) =>
 			url.includes(`searchY=${failed}`)
-				? new Response("down", { status: 500 })
+				? new Response("down", { status })
 				: new Response(mockHtmlResponse),
 		);
 	});

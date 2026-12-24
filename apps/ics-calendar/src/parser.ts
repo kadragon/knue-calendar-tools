@@ -32,7 +32,7 @@ const isHoliday = (title: string): boolean =>
  * 주어진 연도에 대한 학사 일정을 파싱합니다.
  * @param {number} currentYear - 파싱할 연도.
  * @returns {Promise<Event[]>} 학사 일정을 담은 객체 배열. 일정이 없으면 빈 배열.
- * @throws 요청 실패, HTTP 오류, 시간 초과 시. 빈 연도와 실패한 연도를 구분하기 위함.
+ * @throws 요청 실패, HTTP 오류, 시간 초과, 연간 일정표가 없는 페이지일 때. 빈 연도와 실패한 연도를 구분하기 위함.
  */
 export async function getEventsFromSite(currentYear: number): Promise<Event[]> {
 	const url = `https://www.knue.ac.kr/www/selectSchdleWebList.do?key=542&searchY=${currentYear}&searchM=3`; // Start from March for academic year
@@ -55,12 +55,12 @@ export async function getEventsFromSite(currentYear: number): Promise<Event[]> {
 		const events: Event[] = [];
 		const $ = cheerio.load(html);
 
+		if ($(PARSER_CONFIG.yearTableSelector).length === 0) {
+			throw new Error("No year table found in the page");
+		}
+
 		// Find all tables in the page (exclude calendar UI table)
 		const tables = $("table").not(PARSER_CONFIG.excludedTableSelector);
-		if (tables.length === 0) {
-			log("warn", "No events table found");
-			return events;
-		}
 
 		// Iterate through all tables and extract rows
 		tables.each((_tableIndex, tableElement) => {
