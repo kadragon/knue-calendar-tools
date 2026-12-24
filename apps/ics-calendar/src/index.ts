@@ -81,19 +81,19 @@ export default {
 					});
 				}
 
-				const icsResponse = buildIcsResponse(calendar);
-				if (matchesIfNoneMatch(ifNoneMatch, calendar.etag)) {
-					log("info", "Returning 304 Not Modified");
-					return buildNotModifiedResponse(icsResponse);
-				}
-
 				// The calendar is ready, so a failed cache write must not turn it into a 500
 				try {
-					await caches.default.put(cacheRequest, icsResponse.clone());
+					await caches.default.put(cacheRequest, buildIcsResponse(calendar));
 				} catch (err: unknown) {
 					log("error", "Failed to store the ICS response in the HTTP cache", {
 						error: err instanceof Error ? err.message : String(err),
 					});
+				}
+
+				const icsResponse = buildIcsResponse(calendar);
+				if (matchesIfNoneMatch(ifNoneMatch, calendar.etag)) {
+					log("info", "Returning 304 Not Modified");
+					return buildNotModifiedResponse(icsResponse);
 				}
 
 				log("info", "Serving ICS file");

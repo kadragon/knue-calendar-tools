@@ -85,6 +85,44 @@ describe("Worker Cache Integration", () => {
 		expect(warmed).toBeDefined();
 	});
 
+	describe("304 answered from KV", () => {
+		const icsContent = "BEGIN:VCALENDAR\nEND:VCALENDAR";
+		const conditionalRequest = () =>
+			createMockRequest("https://example.com/events.ics", {
+				"if-none-match": '"abc"',
+			});
+
+		beforeEach(async () => {
+			await kv.put("latest", icsContent, {
+				metadata: { updatedAt: new Date().toISOString(), etag: '"abc"' },
+			});
+		});
+
+		it("fills the edge cache so the next request does not read KV", async () => {
+			const readKv = vi.spyOn(kv, "getWithMetadata");
+
+			const first = await worker.fetch(conditionalRequest(), env, ctx);
+			expect(first.status).toBe(304);
+			const second = await worker.fetch(conditionalRequest(), env, ctx);
+			expect(second.status).toBe(304);
+			expect(readKv).toHaveBeenCalledTimes(1);
+
+			const cached = await caches.default.match(new Request(CACHE_KEY));
+			expect(await cached?.text()).toBe(icsContent);
+		});
+
+		it("still answers 304 when the cache write fails", async () => {
+			vi.spyOn(caches.default, "put").mockRejectedValue(
+				new Error("cache down"),
+			);
+
+			const response = await worker.fetch(conditionalRequest(), env, ctx);
+
+			expect(response.status).toBe(304);
+			expect(response.headers.get("etag")).toBe('"abc"');
+		});
+	});
+
 	it("warms cache after on-demand generation", async () => {
 		// Trigger on-demand ICS generation by requesting when cache is empty
 		const request = createMockRequest("https://example.com/events.ics");
