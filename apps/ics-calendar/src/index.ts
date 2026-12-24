@@ -50,7 +50,15 @@ export default {
 			if (url.pathname.endsWith(".ics")) {
 				const ifNoneMatch = req.headers.get("if-none-match");
 
-				const cachedResponse = await caches.default.match(cacheRequest);
+				// The calendar may still be in KV, so a failed cache read counts as a miss
+				let cachedResponse: Response | undefined;
+				try {
+					cachedResponse = await caches.default.match(cacheRequest);
+				} catch (err: unknown) {
+					log("error", "Failed to read the ICS response from the HTTP cache", {
+						error: err instanceof Error ? err.message : String(err),
+					});
+				}
 				if (cachedResponse) {
 					const cachedEtag = cachedResponse.headers.get("etag");
 					if (cachedEtag && ifNoneMatch === cachedEtag) {
