@@ -1,4 +1,4 @@
-/** NaN unless the id is entirely digits: a fallback UUID can start with a digit. */
+/** NaN unless the id is entirely digits: a non-numeric id can start with a digit. */
 function numericId(itemId: string): number {
   return /^\d+$/.test(itemId) ? Number(itemId) : Number.NaN;
 }

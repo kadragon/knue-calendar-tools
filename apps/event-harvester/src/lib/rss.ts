@@ -1,4 +1,5 @@
 import { Buffer } from "node:buffer";
+import { createHash } from "node:crypto";
 import { DOMParser as XmldomParser } from "@xmldom/xmldom";
 import type { RssItem } from "../types.js";
 
@@ -28,15 +29,19 @@ function parseXmlDocument(xml: string) {
   return parser.parseFromString(xml, "text/xml");
 }
 
-function extractId(link: string): string {
+/**
+ * Stored state is keyed by the id, so it must be the same on every run. Items can share an
+ * invalid (or empty) link, so the fallback covers every field.
+ */
+function extractId(item: Omit<RssItem, "id">): string {
   try {
-    const url = new URL(link);
+    const url = new URL(item.link);
     const maybeId = url.searchParams.get("nttNo") ?? url.searchParams.get("articleNo");
     if (maybeId) return maybeId;
-    return Buffer.from(link).toString("base64url");
+    return Buffer.from(item.link).toString("base64url");
   } catch (error) {
     console.error("Failed to parse link for id", error);
-    return crypto.randomUUID();
+    return `invalid-link-${createHash("sha256").update(JSON.stringify(item)).digest("hex")}`;
   }
 }
 
@@ -64,14 +69,15 @@ export function parseRss(xml: string): RssItem[] {
         ? attachment
         : undefined;
 
-    return {
-      id: extractId(link),
+    const fields = {
       title,
       link,
       pubDate,
       descriptionHtml,
       department: department || undefined,
       attachment: cleanAttachment,
-    } satisfies RssItem;
+    } satisfies Omit<RssItem, "id">;
+
+    return { id: extractId(fields), ...fields };
   });
 }

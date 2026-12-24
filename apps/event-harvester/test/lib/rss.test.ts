@@ -270,6 +270,43 @@ describe("parseRss", () => {
     });
   });
 
+  describe("item link that is not a valid URL", () => {
+    const item = (overrides: Record<string, string> = {}) => {
+      const fields = { title: "행사", link: "not a url", pubDate: "2025-10-02", description: "본문", ...overrides };
+      const xml = Object.entries(fields).map(([tag, text]) => `<${tag}><![CDATA[${text}]]></${tag}>`).join("");
+      return `<item>${xml}</item>`;
+    };
+    const parseIds = (...items: string[]) =>
+      parseRss(`<rss version="2.0"><channel>${items.join("")}</channel></rss>`).map(({ id }) => id);
+
+    beforeEach(() => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it.each(["not a url", ""])("gives the same id on every parse for link %j", (link) => {
+      const [first] = parseIds(item({ link }));
+      expect(parseIds(item({ link }))).toEqual([first]);
+      expect(first).toMatch(/^invalid-link-[0-9a-f]{64}$/);
+    });
+
+    it("gives items that differ in any field different ids", () => {
+      const ids = parseIds(
+        item(),
+        item({ link: "another bad link" }),
+        item({ title: "다른 행사" }),
+        item({ pubDate: "2025-10-03" }),
+        item({ description: "다른 본문" }),
+        item({ department: "교무과" }),
+        item({ filename1: "a.pdf" }),
+      );
+      expect(new Set(ids).size).toBe(7);
+    });
+  });
+
   it("should handle malformed XML gracefully", () => {
     const rss = `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0">
