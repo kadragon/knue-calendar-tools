@@ -445,6 +445,54 @@ describe('Integration Tests', () => {
         expect(completeItem).toHaveBeenCalledTimes(2);
         expect(updateMaxProcessedId).toHaveBeenCalledExactlyOnceWith(mockEnv, NOTICE_FEED.id, '101');
       });
+
+      it('retries a failed item without a numeric id below a newer success', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        let watermark = 100;
+        vi.mocked(getMaxProcessedId).mockImplementation(async () => watermark);
+        vi.mocked(updateMaxProcessedId).mockImplementation(async (_env, _feed, id) => {
+          watermark = Number(id);
+        });
+        vi.mocked(parseRss).mockReturnValue([item('101'), item('aHR0cHM'), item('100')]);
+        const recorded = new Set<string>();
+        vi.mocked(completeItem).mockImplementation(async (_env, _feed, nttNo) => {
+          recorded.add(nttNo);
+        });
+        vi.mocked(getProcessedRecord).mockImplementation(async (_env, feedId, nttNo) =>
+          recorded.has(nttNo) ? { eventId: '', nttNo, processedAt: today(), hash: '', feedId } : null,
+        );
+        let gatewayDown = true;
+        vi.mocked(generateEventInfos).mockImplementation(async (_env, { id }) => {
+          if (gatewayDown && id === 'aHR0cHM') throw new Error('gateway down');
+          return [];
+        });
+
+        await run(mockEnv, [NOTICE_FEED]);
+
+        expect([...recorded]).toEqual(['101']);
+        expect(updateMaxProcessedId).not.toHaveBeenCalled();
+        expect(warn.mock.calls).toEqual([[
+          '[bbs28] Watermark not advanced to 101 because of failed item aHR0cHM — it will be retried next run',
+        ]]);
+
+        gatewayDown = false;
+        await run(mockEnv, [NOTICE_FEED]);
+
+        expect([...recorded]).toEqual(['101', 'aHR0cHM']);
+        expect(watermark).toBe(101);
+      });
+
+      it('is not held by an item without a numeric id that reached the failure limit', async () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        vi.mocked(parseRss).mockReturnValue([item('101'), item('aHR0cHM')]);
+        vi.mocked(getItemFailureCount).mockImplementation(async (_env, _feed, nttNo) =>
+          nttNo === 'aHR0cHM' ? 3 : 0,
+        );
+
+        await run(mockEnv, [NOTICE_FEED]);
+
+        expect(updateMaxProcessedId).toHaveBeenCalledExactlyOnceWith(mockEnv, NOTICE_FEED.id, '101');
+      });
     });
 
     it('skips items already processed (below maxProcessedId)', async () => {

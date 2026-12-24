@@ -13,11 +13,13 @@ export function isCovered(itemId: string, watermark: number): boolean {
  *
  * The watermark stays below the lowest item that must be retried: without this, a failure
  * older than a later success is skipped forever, because the watermark jumps past it. Items
- * above it get re-read next run. Non-numeric ids never move the watermark.
+ * above it get re-read next run. A non-numeric id has no place in that order, so an item with
+ * one never raises the watermark, and holds it where it is while the item must be read again.
  */
 export class WatermarkTracker {
   private newestHandled = 0;
   private oldestRetry = Number.POSITIVE_INFINITY;
+  private unorderedRetry: string | null = null;
   private cutShort = false;
 
   /** The item needs no further run: completed, already recorded, or given up. */
@@ -26,8 +28,17 @@ export class WatermarkTracker {
     if (Number.isFinite(id)) this.newestHandled = Math.max(this.newestHandled, id);
   }
 
-  /** The item must be read again next run. */
+  /** The item must be read from the feed again next run. */
   retry(itemId: string): void {
+    if (Number.isNaN(numericId(itemId))) this.unorderedRetry ??= itemId;
+    else this.retrySavedPlan(itemId);
+  }
+
+  /**
+   * The item has a saved plan, which is resumed even when the feed is not read that far. A
+   * non-numeric id therefore holds nothing: a plan that always fails would hold it forever.
+   */
+  retrySavedPlan(itemId: string): void {
     const id = numericId(itemId);
     if (Number.isFinite(id)) this.oldestRetry = Math.min(this.oldestRetry, id);
   }
@@ -39,6 +50,12 @@ export class WatermarkTracker {
 
   /** The id to store as the new watermark, or null to leave the stored one alone. */
   resolve(feedId: string): number | null {
+    if (this.unorderedRetry !== null && this.newestHandled > 0) {
+      console.warn(
+        `[${feedId}] Watermark not advanced to ${this.newestHandled} because of failed item ${this.unorderedRetry} — it will be retried next run`,
+      );
+      return null;
+    }
     const watermark = Math.min(this.newestHandled, this.oldestRetry - 1);
     if (watermark < this.newestHandled) {
       // Make the stall observable: an item that never succeeds pins the feed here forever.
