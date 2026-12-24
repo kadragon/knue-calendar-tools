@@ -21,10 +21,7 @@ export const CALENDAR_CONFIG = {
 } as const;
 
 export const REQUEST_CONFIG = {
-	timeout: 10000, // 10 seconds
 	userAgent: "KNUE-ICS-Calendar/1.0.0",
-	maxRetries: 3,
-	retryDelayMs: 2000,
 } as const;
 
 export const CACHE_CONFIG = {

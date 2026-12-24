@@ -10,7 +10,7 @@ A robust Cloudflare Worker that automatically parses the academic calendar from 
   - Filters out holidays and makeup classes (수업보강)
   - Handles long events by splitting them into start/end markers
   - Sanitizes event titles for better compatibility
-- **Robust Error Handling**: Built-in retry mechanism with exponential backoff and jitter
+- **Robust Error Handling**: Serves the last stored calendar when regeneration fails
 - **Efficient Caching**: ETag-based HTTP caching for optimal performance
 - **Comprehensive Testing**: 100% test coverage with 52 passing tests
 - **Scheduled Updates**: Automatic calendar refresh using Cloudflare Workers cron triggers
@@ -110,18 +110,6 @@ export const CACHE_CONFIG = {
 } as const;
 ```
 
-### Retry Configuration
-
-Adjust retry behavior in `src/constants.ts`:
-
-```typescript
-export const REQUEST_CONFIG = {
-	timeout: 10000, // 10 seconds
-	maxRetries: 3, // 3 retry attempts
-	retryDelayMs: 2000, // 2 second base delay
-} as const;
-```
-
 ## 🧪 Testing
 
 Run the comprehensive test suite:
@@ -137,21 +125,21 @@ Test categories:
 - **Unit Tests**: Individual function testing
 - **Integration Tests**: End-to-end worker functionality
 - **Parser Tests**: Academic calendar parsing logic
-- **Utility Tests**: Retry mechanism, ETag generation, logging
+- **Utility Tests**: ETag generation, logging
 
 ## 📁 Project Structure
 
 ```text
 src/
 ├── index.ts              # Main worker entry point
+├── latest-calendar.ts    # KV cache, regeneration, and stale fallback
 ├── parser.ts             # KNUE website parsing logic
 ├── types.ts              # TypeScript type definitions
 ├── constants.ts          # Configuration constants
 └── utils/
     ├── calendar.ts       # ICS generation utilities
     ├── etag.ts          # ETag generation for caching
-    ├── logger.ts        # Structured logging
-    └── retry.ts         # Retry mechanism with jitter
+    └── logger.ts        # Structured logging
 
 tests/
 ├── index.test.ts         # Main worker tests
@@ -162,8 +150,7 @@ tests/
 └── utils/
     ├── calendar.test.ts  # Calendar generation tests
     ├── etag.test.ts     # ETag utility tests
-    ├── logger.test.ts   # Logger functionality tests
-    └── retry.test.ts    # Retry mechanism tests
+    └── logger.test.ts   # Logger functionality tests
 ```
 
 ## 🔧 Architecture Details
@@ -179,8 +166,6 @@ tests/
 
 ### Error Handling
 
-- **Exponential Backoff**: Gradual retry delay increase
-- **Jitter**: Random delay to prevent thundering herd
 - **Graceful Degradation**: Preserve existing calendar on errors
 - **Comprehensive Logging**: Structured error reporting
 
@@ -210,7 +195,6 @@ tests/
 **Performance issues:**
 
 - Monitor KV usage and cache hit rates
-- Adjust retry settings if timeouts occur
 - Consider increasing cache duration
 
 ### Debug Mode
