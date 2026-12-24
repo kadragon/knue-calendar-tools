@@ -111,11 +111,21 @@ export async function getEventsFromSite(currentYear: number): Promise<Event[]> {
 				const startText = normalizeDate(dates[0]);
 				const endText = dates.length > 1 ? normalizeDate(dates[1]) : startText;
 
-				const startIso = parseDate(startText, currentYear);
+				let startIso = parseDate(startText, currentYear);
 				if (!startIso) return; // continue to next row
 
 				let endIso = parseDate(endText, currentYear);
 				if (!endIso) endIso = startIso;
+
+				// A range from January or February into March or later crosses academic years,
+				// so parseDate puts its end a year too early or its start a year too late
+				if (endIso.slice(0, 4) < startIso.slice(0, 4)) {
+					if ($table.is(PARSER_CONFIG.monthTableSelector)) {
+						startIso = parseDate(startText, currentYear - 1) ?? startIso;
+					} else {
+						endIso = parseDate(endText, currentYear + 1) ?? endIso;
+					}
+				}
 
 				const startDate = new Date(startIso);
 				const endDate = new Date(endIso);

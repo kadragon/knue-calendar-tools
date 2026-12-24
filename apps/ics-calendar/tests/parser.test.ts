@@ -125,6 +125,36 @@ describe("Parser", () => {
 		expect(springStart?.start.getFullYear()).toBe(2024);
 	});
 
+	it.each([
+		// The year table lists March to the next February; the month table is that of March.
+		[2024, "more_year", "02 . 28 - 03 . 01", "2025-02-28", "2025-03-01"],
+		[2025, "more_month", "02 . 28 - 03 . 01", "2025-02-28", "2025-03-01"],
+		[2024, "more_year", "12 . 16 - 01 . 03", "2024-12-16", "2025-01-03"],
+		[2024, "more_year", "01 . 20 - 02 . 28", "2025-01-20", "2025-02-28"],
+		[2025, "more_month", "03 . 04 - 03 . 10", "2025-03-04", "2025-03-10"],
+	])(
+		"should date a range on the %i page (%s, %s) from %s to %s",
+		async (year, tableClass, range, start, end) => {
+			fetchMock.mockResolvedValue(
+				new Response(`
+      <table class="table ${tableClass}">
+        <tbody><tr><td>${range}</td><td>새내기 미리배움터</td></tr></tbody>
+      </table>
+    `),
+			);
+
+			const events = await getEventsFromSite(year);
+
+			expect(events).toEqual([
+				{
+					start: new Date(start),
+					end: new Date(end),
+					title: "새내기 미리배움터",
+				},
+			]);
+		},
+	);
+
 	it("should throw on network error", async () => {
 		fetchMock.mockRejectedValue(new Error("Network error"));
 

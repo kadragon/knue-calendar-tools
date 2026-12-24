@@ -34,4 +34,6 @@ export const CACHE_KEY = "https://knue-ics-cache/events.ics";
 
 export const PARSER_CONFIG = {
 	excludedTableSelector: ".knue_calendar",
+	// Events overlapping March of the requested year, so it can start with the February before
+	monthTableSelector: ".more_month",
 } as const;
