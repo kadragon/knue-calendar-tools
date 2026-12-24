@@ -24,6 +24,7 @@ import {
   LEGACY_FEED_ID,
   type StateEnv,
 } from "./lib/state.js";
+import { isCovered, WatermarkTracker } from "./lib/watermark.js";
 import { isWithinLastWeek, buildDescription, splitLongEvent } from "./lib/transforms.js";
 import type {
   CalendarEventInput,
@@ -384,18 +385,15 @@ async function runFeed(
   let deferredCount = 0;
   const skippedItems: string[] = [];
   const alreadyProcessedItems: string[] = [];
-  let maxAdvancableId = 0;
-  let minFailedId = Number.POSITIVE_INFINITY;
-  let deferred = false;
+  const watermark = new WatermarkTracker();
   const pending = new Set<string>();
 
   const plans = await listPendingPlans<PendingPlan>(env, feed.id);
   plans.sort((a, b) => (a.plan.lastAttemptedAt ?? 0) - (b.plan.lastAttemptedAt ?? 0));
   for (const [index, { nttNo, plan }] of plans.entries()) {
     pending.add(nttNo);
-    const itemId = Number.parseInt(nttNo, 10);
     if (index >= MAX_PENDING_RETRIES_PER_FEED || !claimAttempt(budget)) {
-      if (Number.isFinite(itemId)) minFailedId = Math.min(minFailedId, itemId);
+      watermark.retry(nttNo);
       deferredCount += 1;
       continue;
     }
@@ -403,11 +401,11 @@ async function runFeed(
       const result = await executeItemPlan(env, feed.id, nttNo, plan, accessToken, existing, budget.deadline);
       processed += 1;
       created += result.length;
-      if (Number.isFinite(itemId)) maxAdvancableId = Math.max(maxAdvancableId, itemId);
+      watermark.handled(nttNo);
     } catch (error) {
       console.error(`Failed to resume item ${nttNo} (feed=${feed.id})`, error);
       itemFailed += 1;
-      if (Number.isFinite(itemId)) minFailedId = Math.min(minFailedId, itemId);
+      watermark.retry(nttNo);
     }
   }
 
@@ -421,8 +419,7 @@ async function runFeed(
   const maxProcessedId = await getMaxProcessedId(env, feed.id);
   for (const [position, item] of items.entries()) {
     if (pending.has(item.id)) continue;
-    const itemId = Number.parseInt(item.id, 10);
-    if (!Number.isNaN(itemId) && itemId <= maxProcessedId) {
+    if (isCovered(item.id, maxProcessedId)) {
       // Trace: AC-1 — an early-exit item must not retain a stale failure streak.
       await clearItemFailureCount(env, feed.id, item.id);
       alreadyProcessedItems.push(item.id);
@@ -438,17 +435,14 @@ async function runFeed(
     // Check the processed record for every item, not just non-numeric ids: once a failure
     // caps the watermark, the numeric items above the cap are re-read each run, and only
     // this lookup keeps them from paying for AI enrichment (and re-writing their record)
-    // again. They still count toward maxAdvancableId so the watermark can move once the
-    // failure clears.
+    // again. They still count as handled so the watermark can move once the failure clears.
     const already = await getProcessedRecord(env, feed.id, item.id);
     if (already) {
       // Trace: AC-1 — a successful prior run clears any stale failure streak.
       await clearItemFailureCount(env, feed.id, item.id);
       alreadyProcessedItems.push(item.id);
       processed += 1;
-      if (!Number.isNaN(itemId) && itemId > maxAdvancableId) {
-        maxAdvancableId = itemId;
-      }
+      watermark.handled(item.id);
       continue;
     }
 
@@ -459,20 +453,17 @@ async function runFeed(
         `[${feed.id}] Permanently skipped item ${item.id} after ${failureCount} consecutive failures`,
       );
       processed += 1;
-      if (!Number.isNaN(itemId) && itemId > maxAdvancableId) {
-        maxAdvancableId = itemId;
-      }
+      watermark.handled(item.id);
       continue;
     }
 
     if (!claimAttempt(budget)) {
-      deferred = true;
-      deferredCount += items.slice(position).filter((later) => {
-        const laterId = Number.parseInt(later.id, 10);
-        return !pending.has(later.id)
-          && (Number.isNaN(laterId) || laterId > maxProcessedId)
-          && isWithinLastWeek(later.pubDate);
-      }).length;
+      watermark.stopEarly();
+      deferredCount += items.slice(position).filter((later) =>
+        !pending.has(later.id)
+          && !isCovered(later.id, maxProcessedId)
+          && isWithinLastWeek(later.pubDate),
+      ).length;
       break;
     }
 
@@ -482,9 +473,7 @@ async function runFeed(
       );
       processed += 1;
       created += results.length;
-      if (!Number.isNaN(itemId) && itemId > maxAdvancableId) {
-        maxAdvancableId = itemId;
-      }
+      watermark.handled(item.id);
     } catch (error) {
       // Separate the two abort causes in the logs: a parse failure means the model
       // answered and we could not use it, which points at the prompt or schema rather
@@ -499,30 +488,21 @@ async function runFeed(
           console.warn(
             `[${feed.id}] Permanently skipped item ${item.id} after ${consecutiveFailureCount} consecutive parse failures`,
           );
-          if (!Number.isNaN(itemId) && itemId > maxAdvancableId) {
-            maxAdvancableId = itemId;
-          }
-        } else if (!Number.isNaN(itemId) && itemId < minFailedId) {
-          minFailedId = itemId;
+          watermark.handled(item.id);
+        } else {
+          watermark.retry(item.id);
         }
-      } else if (!Number.isNaN(itemId) && itemId < minFailedId) {
-        minFailedId = itemId;
+      } else {
+        watermark.retry(item.id);
       }
     }
   }
 
-  // Cap the watermark below the lowest failed id: without this, a failure older than a
-  // later success is skipped forever, because the watermark jumps past it. Items above the
-  // cap get re-read next run — duplicate creation is already blocked by validateEventGroup.
-  const watermark = Math.min(maxAdvancableId, minFailedId - 1);
-  if (watermark < maxAdvancableId) {
-    // Make the stall observable: an item that never succeeds pins the feed here forever.
-    console.warn(
-      `[${feed.id}] Watermark held at ${watermark} instead of ${maxAdvancableId} by failed item ${minFailedId} — it will be retried next run`,
-    );
-  }
-  if (!deferred && watermark > 0) {
-    await updateMaxProcessedId(env, feed.id, watermark.toString());
+  // Items above the new watermark are re-read next run — duplicate creation is already
+  // blocked by validateEventGroup.
+  const nextWatermark = watermark.resolve(feed.id);
+  if (nextWatermark !== null) {
+    await updateMaxProcessedId(env, feed.id, nextWatermark.toString());
   }
 
   if (skippedItems.length > 0) {

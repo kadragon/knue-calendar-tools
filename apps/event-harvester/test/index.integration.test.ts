@@ -391,6 +391,62 @@ describe('Integration Tests', () => {
       });
     });
 
+    describe('feed watermark', () => {
+      const today = () => new Date().toISOString().slice(0, 10);
+      const item = (id: string): RssItem => ({
+        id, title: `행사 ${id}`, link: `https://www.knue.ac.kr/notice/${id}`,
+        pubDate: today(), descriptionHtml: '<p>본문</p>',
+      });
+
+      beforeEach(() => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        vi.mocked(fetch).mockImplementation(async () => new Response('<rss/>'));
+        vi.mocked(parseRss).mockReturnValue([]);
+        vi.mocked(generateSummary).mockResolvedValue({
+          summary: '요약', highlights: [], actionItems: [], links: [],
+        });
+        vi.mocked(generateEventInfos).mockResolvedValue([]);
+      });
+
+      it('is not written when the run stops before reading the whole feed', async () => {
+        vi.mocked(parseRss).mockReturnValue(
+          Array.from({ length: 22 }, (_, index) => item(String(300 - index))),
+        );
+
+        await run(mockEnv, [NOTICE_FEED]);
+
+        expect(completeItem).toHaveBeenCalledTimes(20);
+        expect(updateMaxProcessedId).not.toHaveBeenCalled();
+      });
+
+      it('stops below a saved plan that failed and says which item holds it', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const plan = { events: [], rssUrl: 'https://www.knue.ac.kr/notice/1' };
+        vi.mocked(listPendingPlans).mockResolvedValue(
+          ['10', '11', '12'].map((nttNo) => ({ nttNo, plan })),
+        );
+        vi.mocked(completeItem).mockImplementation(async (_env, _feed, nttNo) => {
+          if (nttNo === '11') throw new Error('storage down');
+        });
+
+        await run(mockEnv, [NOTICE_FEED]);
+
+        expect(updateMaxProcessedId).toHaveBeenCalledExactlyOnceWith(mockEnv, NOTICE_FEED.id, '10');
+        expect(warn.mock.calls).toEqual([[
+          '[bbs28] Watermark held at 10 instead of 12 by failed item 11 — it will be retried next run',
+        ]]);
+      });
+
+      it('ignores items without a numeric id', async () => {
+        vi.mocked(parseRss).mockReturnValue([item('101'), item('aHR0cHM')]);
+
+        await run(mockEnv, [NOTICE_FEED]);
+
+        expect(completeItem).toHaveBeenCalledTimes(2);
+        expect(updateMaxProcessedId).toHaveBeenCalledExactlyOnceWith(mockEnv, NOTICE_FEED.id, '101');
+      });
+    });
+
     it('skips items already processed (below maxProcessedId)', async () => {
       const mockItems: RssItem[] = [
         {

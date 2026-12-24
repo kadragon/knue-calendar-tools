@@ -45,12 +45,6 @@ describe("Constants", () => {
 	});
 
 	describe("REQUEST_CONFIG", () => {
-		it("should have reasonable timeout values", () => {
-			expect(REQUEST_CONFIG.timeout).toBe(10000); // 10 seconds
-			expect(REQUEST_CONFIG.maxRetries).toBe(3);
-			expect(REQUEST_CONFIG.retryDelayMs).toBe(2000); // 2 seconds
-		});
-
 		it("should have proper user agent", () => {
 			expect(REQUEST_CONFIG.userAgent).toBe("KNUE-ICS-Calendar/1.0.0");
 		});

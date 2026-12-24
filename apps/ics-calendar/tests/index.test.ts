@@ -117,6 +117,36 @@ describe("Main Worker Handler", () => {
 			expect(secondResponse.status).toBe(304);
 		});
 
+		it.each(["KV", "HTTP cache"])(
+			"should send only validators in a 304 from %s",
+			async (source) => {
+				const updatedAt = new Date();
+				await kvStore.put("latest", "BEGIN:VCALENDAR\nEND:VCALENDAR", {
+					metadata: { updatedAt: updatedAt.toISOString(), etag: "test-etag" },
+				});
+				const url = "https://example.com/calendar.ics";
+				if (source === "HTTP cache") {
+					const warm = await worker.fetch(createMockRequest(url), env, ctx);
+					expect(warm.headers.get("cache-control")).toBe(
+						"public, max-age=86400",
+					);
+					kvStore.clear();
+				}
+
+				const response = await worker.fetch(
+					createMockRequest(url, { "if-none-match": "test-etag" }),
+					env,
+					ctx,
+				);
+
+				expect(response.status).toBe(304);
+				expect(Object.fromEntries(response.headers)).toEqual({
+					etag: "test-etag",
+					"last-modified": updatedAt.toUTCString(),
+				});
+			},
+		);
+
 		it("should serve ICS without compression", async () => {
 			const icsContent = "BEGIN:VCALENDAR\nEND:VCALENDAR";
 			await kvStore.put("latest", icsContent);
@@ -244,6 +274,9 @@ describe("Main Worker Handler", () => {
 			// Should serve stale cache instead of failing
 			expect(response.status).toBe(200);
 			expect(await response.text()).toBe(staleIcs);
+			expect(response.headers.get("etag")).toBe("stale-etag");
+			expect(response.headers.get("last-modified")).toBe(oldDate.toUTCString());
+			expect(response.headers.get("cache-control")).toBe("public, max-age=60");
 		});
 
 		it("should return 503 when no cache and generation fails", async () => {

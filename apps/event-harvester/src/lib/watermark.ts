@@ -1,0 +1,46 @@
+/** True when the stored watermark already covers the item. Never true for a non-numeric id. */
+export function isCovered(itemId: string, watermark: number): boolean {
+  return Number.parseInt(itemId, 10) <= watermark;
+}
+
+/**
+ * Decides how far one run may advance a feed's watermark.
+ *
+ * The watermark stays below the lowest item that must be retried: without this, a failure
+ * older than a later success is skipped forever, because the watermark jumps past it. Items
+ * above it get re-read next run. Non-numeric ids never move the watermark.
+ */
+export class WatermarkTracker {
+  private newestHandled = 0;
+  private oldestRetry = Number.POSITIVE_INFINITY;
+  private cutShort = false;
+
+  /** The item needs no further run: completed, already recorded, or given up. */
+  handled(itemId: string): void {
+    const id = Number.parseInt(itemId, 10);
+    if (Number.isFinite(id)) this.newestHandled = Math.max(this.newestHandled, id);
+  }
+
+  /** The item must be read again next run. */
+  retry(itemId: string): void {
+    const id = Number.parseInt(itemId, 10);
+    if (Number.isFinite(id)) this.oldestRetry = Math.min(this.oldestRetry, id);
+  }
+
+  /** The run stopped with feed items unread, so nothing may advance. */
+  stopEarly(): void {
+    this.cutShort = true;
+  }
+
+  /** The id to store as the new watermark, or null to leave the stored one alone. */
+  resolve(feedId: string): number | null {
+    const watermark = Math.min(this.newestHandled, this.oldestRetry - 1);
+    if (watermark < this.newestHandled) {
+      // Make the stall observable: an item that never succeeds pins the feed here forever.
+      console.warn(
+        `[${feedId}] Watermark held at ${watermark} instead of ${this.newestHandled} by failed item ${this.oldestRetry} — it will be retried next run`,
+      );
+    }
+    return !this.cutShort && watermark > 0 ? watermark : null;
+  }
+}
