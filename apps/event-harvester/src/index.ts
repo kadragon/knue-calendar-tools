@@ -371,6 +371,22 @@ export async function run(
   return total;
 }
 
+// Counts one parse failure. Reports false when the count cannot be stored, so the item is retried.
+async function reachedFailureLimit(env: Env, feedId: string, itemId: string): Promise<boolean> {
+  try {
+    const failures = await recordItemFailure(env, feedId, itemId);
+    if (failures < MAX_CONSECUTIVE_ITEM_FAILURES) return false;
+    // Trace: AC-2 — the third item-specific parse failure makes the item permanently skippable.
+    console.warn(
+      `[${feedId}] Permanently skipped item ${itemId} after ${failures} consecutive parse failures`,
+    );
+    return true;
+  } catch (error) {
+    console.error(`Failed to record the failure of item ${itemId} (feed=${feedId})`, error);
+    return false;
+  }
+}
+
 async function runFeed(
   env: Env,
   feed: FeedSource,
@@ -419,55 +435,59 @@ async function runFeed(
   const maxProcessedId = await getMaxProcessedId(env, feed.id);
   for (const [position, item] of items.entries()) {
     if (pending.has(item.id)) continue;
-    if (isCovered(item.id, maxProcessedId)) {
-      // Trace: AC-1 — an early-exit item must not retain a stale failure streak.
-      await clearItemFailureCount(env, feed.id, item.id);
-      alreadyProcessedItems.push(item.id);
-      processed += 1;
-      break;
-    }
-
-    if (!isWithinLastWeek(item.pubDate)) {
-      skippedItems.push(`Item ${item.id} - pubDate ${item.pubDate}`);
-      continue;
-    }
-
-    // Check the processed record for every item, not just non-numeric ids: once a failure
-    // caps the watermark, the numeric items above the cap are re-read each run, and only
-    // this lookup keeps them from paying for AI enrichment (and re-writing their record)
-    // again. They still count as handled so the watermark can move once the failure clears.
-    const already = await getProcessedRecord(env, feed.id, item.id);
-    if (already) {
-      // Trace: AC-1 — a successful prior run clears any stale failure streak.
-      await clearItemFailureCount(env, feed.id, item.id);
-      alreadyProcessedItems.push(item.id);
-      processed += 1;
-      watermark.handled(item.id);
-      continue;
-    }
-
-    const failureCount = await getItemFailureCount(env, feed.id, item.id);
-    if (failureCount >= MAX_CONSECUTIVE_ITEM_FAILURES) {
-      // Trace: AC-2 — a previously exhausted failure streak is never sent to AI again.
-      console.warn(
-        `[${feed.id}] Permanently skipped item ${item.id} after ${failureCount} consecutive failures`,
-      );
-      processed += 1;
-      watermark.handled(item.id);
-      continue;
-    }
-
-    if (!claimAttempt(budget)) {
-      watermark.stopEarly();
-      deferredCount += items.slice(position).filter((later) =>
-        !pending.has(later.id)
-          && !isCovered(later.id, maxProcessedId)
-          && isWithinLastWeek(later.pubDate),
-      ).length;
-      break;
-    }
-
+    const covered = isCovered(item.id, maxProcessedId);
+    // State calls are inside the try as well: one that fails must not stop the other items.
+    // Each item reads its state before any AI or calendar call, so a lost lease, which makes
+    // every state call throw, still ends the external work.
     try {
+      if (covered) {
+        // Trace: AC-1 — an early-exit item must not retain a stale failure streak.
+        await clearItemFailureCount(env, feed.id, item.id);
+        alreadyProcessedItems.push(item.id);
+        processed += 1;
+        break;
+      }
+
+      if (!isWithinLastWeek(item.pubDate)) {
+        skippedItems.push(`Item ${item.id} - pubDate ${item.pubDate}`);
+        continue;
+      }
+
+      // Check the processed record for every item, not just non-numeric ids: once a failure
+      // caps the watermark, the numeric items above the cap are re-read each run, and only
+      // this lookup keeps them from paying for AI enrichment (and re-writing their record)
+      // again. They still count as handled so the watermark can move once the failure clears.
+      const already = await getProcessedRecord(env, feed.id, item.id);
+      if (already) {
+        // Trace: AC-1 — a successful prior run clears any stale failure streak.
+        await clearItemFailureCount(env, feed.id, item.id);
+        alreadyProcessedItems.push(item.id);
+        processed += 1;
+        watermark.handled(item.id);
+        continue;
+      }
+
+      const failureCount = await getItemFailureCount(env, feed.id, item.id);
+      if (failureCount >= MAX_CONSECUTIVE_ITEM_FAILURES) {
+        // Trace: AC-2 — a previously exhausted failure streak is never sent to AI again.
+        console.warn(
+          `[${feed.id}] Permanently skipped item ${item.id} after ${failureCount} consecutive failures`,
+        );
+        processed += 1;
+        watermark.handled(item.id);
+        continue;
+      }
+
+      if (!claimAttempt(budget)) {
+        watermark.stopEarly();
+        deferredCount += items.slice(position).filter((later) =>
+          !pending.has(later.id)
+            && !isCovered(later.id, maxProcessedId)
+            && isWithinLastWeek(later.pubDate),
+        ).length;
+        break;
+      }
+
       const results = await processNewItem(
         env, feed.id, item, accessToken, existing, similarityThreshold, budget.deadline,
       );
@@ -481,17 +501,10 @@ async function runFeed(
       const cause = error instanceof AiResponseParseError ? "unusable AI response" : "error";
       console.error(`Failed to process item ${item.id} (feed=${feed.id}) — ${cause}`, error);
       itemFailed += 1;
-      if (error instanceof AiResponseParseError) {
-        const consecutiveFailureCount = await recordItemFailure(env, feed.id, item.id);
-        if (consecutiveFailureCount >= MAX_CONSECUTIVE_ITEM_FAILURES) {
-          // Trace: AC-2 — the third item-specific parse failure makes the item permanently skippable.
-          console.warn(
-            `[${feed.id}] Permanently skipped item ${item.id} after ${consecutiveFailureCount} consecutive parse failures`,
-          );
-          watermark.handled(item.id);
-        } else {
-          watermark.retry(item.id);
-        }
+      // The stored watermark already covers this item and every item below it.
+      if (covered) break;
+      if (error instanceof AiResponseParseError && await reachedFailureLimit(env, feed.id, item.id)) {
+        watermark.handled(item.id);
       } else {
         watermark.retry(item.id);
       }
