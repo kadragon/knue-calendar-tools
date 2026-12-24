@@ -118,7 +118,7 @@ describe("Main Worker Handler", () => {
 		});
 
 		it.each(["KV", "HTTP cache"])(
-			"should send only validators in a 304 from %s",
+			"should send the validators and cache lifetime of the 200 in a 304 from %s",
 			async (source) => {
 				const updatedAt = new Date();
 				await kvStore.put("latest", "BEGIN:VCALENDAR\nEND:VCALENDAR", {
@@ -141,6 +141,7 @@ describe("Main Worker Handler", () => {
 
 				expect(response.status).toBe(304);
 				expect(Object.fromEntries(response.headers)).toEqual({
+					"cache-control": "public, max-age=86400",
 					etag: "test-etag",
 					"last-modified": updatedAt.toUTCString(),
 				});
@@ -276,6 +277,30 @@ describe("Main Worker Handler", () => {
 			expect(await response.text()).toBe(staleIcs);
 			expect(response.headers.get("etag")).toBe("stale-etag");
 			expect(response.headers.get("last-modified")).toBe(oldDate.toUTCString());
+			expect(response.headers.get("cache-control")).toBe("public, max-age=60");
+		});
+
+		it("should send the short cache lifetime in a 304 for a stale calendar", async () => {
+			await kvStore.put("latest", "BEGIN:VCALENDAR\nEND:VCALENDAR", {
+				metadata: {
+					updatedAt: new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString(),
+					etag: "stale-etag",
+				},
+			});
+			const { getEventsFromSite } = await import("../src/parser.js");
+			vi.mocked(getEventsFromSite).mockRejectedValueOnce(
+				new Error("Parser error"),
+			);
+
+			const response = await worker.fetch(
+				createMockRequest("https://example.com/calendar.ics", {
+					"if-none-match": "stale-etag",
+				}),
+				env,
+				ctx,
+			);
+
+			expect(response.status).toBe(304);
 			expect(response.headers.get("cache-control")).toBe("public, max-age=60");
 		});
 
