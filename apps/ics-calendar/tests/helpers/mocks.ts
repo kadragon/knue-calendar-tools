@@ -27,7 +27,7 @@ export const mockLongEvent: Event = {
 export const mockHtmlResponse = `
 <html>
 <body>
-  <table>
+  <table class="more_year">
     <thead>
       <tr>
         <th>기간</th>

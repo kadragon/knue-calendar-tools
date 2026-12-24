@@ -338,6 +338,41 @@ describe("Main Worker Handler", () => {
 			},
 		);
 
+		it("should keep the ETag when unchanged events are regenerated later", async () => {
+			vi.useFakeTimers({ toFake: ["Date"] });
+			try {
+				const generateAt = async (time: string) => {
+					vi.setSystemTime(new Date(time));
+					kvStore.clear();
+					cacheRestore.restore();
+					cacheRestore = installMockCaches();
+					return worker.fetch(createMockRequest(), env, ctx);
+				};
+
+				const first = await generateAt("2024-04-01T03:00:00Z");
+				const second = await generateAt("2024-04-02T04:05:06Z");
+
+				expect(second.headers.get("etag")).toBe(first.headers.get("etag"));
+				expect(await second.text()).toBe(await first.text());
+			} finally {
+				vi.useRealTimers();
+			}
+		});
+
+		it("should serve the calendar when writing the HTTP cache fails", async () => {
+			vi.spyOn(caches.default, "put").mockRejectedValue(
+				new Error("cache put failed"),
+			);
+			const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+
+			const response = await worker.fetch(createMockRequest(), env, ctx);
+
+			expect(response.status).toBe(200);
+			expect(await response.text()).toContain("개강일");
+			expect(JSON.stringify(errorLog.mock.calls)).toContain("cache put failed");
+			errorLog.mockRestore();
+		});
+
 		it("should return 503 when no cache and generation fails", async () => {
 			// Mock parser to fail
 			const { getEventsFromSite } = await import("../src/parser.js");

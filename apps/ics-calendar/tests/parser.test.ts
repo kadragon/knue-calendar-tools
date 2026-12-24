@@ -28,7 +28,7 @@ describe("Parser", () => {
 
 	it("should filter out holidays", async () => {
 		const htmlWithHoliday = `
-      <table>
+      <table class="more_year">
         <tbody>
           <tr>
             <td>05 . 05</td>
@@ -52,7 +52,7 @@ describe("Parser", () => {
 
 	it("should filter out 수업보강 events", async () => {
 		const htmlWithMakeup = `
-      <table>
+      <table class="more_year">
         <tbody>
           <tr>
             <td>04 . 01</td>
@@ -98,7 +98,7 @@ describe("Parser", () => {
 
 	it("should handle cross-year academic calendar", async () => {
 		const htmlCrossYear = `
-      <table>
+      <table class="more_year">
         <tbody>
           <tr>
             <td>01 . 15 - 02 . 28</td>
@@ -124,6 +124,37 @@ describe("Parser", () => {
 		const springStart = events.find((e) => e.title === "개강일");
 		expect(springStart?.start.getFullYear()).toBe(2024);
 	});
+
+	it.each([
+		// The year table lists March to the next February; the month table is that of March.
+		[2024, "more_year", "02 . 28 - 03 . 01", "2025-02-28", "2025-03-01"],
+		[2025, "more_month", "02 . 28 - 03 . 01", "2025-02-28", "2025-03-01"],
+		[2024, "more_year", "12 . 16 - 01 . 03", "2024-12-16", "2025-01-03"],
+		[2024, "more_year", "01 . 20 - 02 . 28", "2025-01-20", "2025-02-28"],
+		[2025, "more_month", "03 . 04 - 03 . 10", "2025-03-04", "2025-03-10"],
+	])(
+		"should date a range on the %i page (%s, %s) from %s to %s",
+		async (year, tableClass, range, start, end) => {
+			fetchMock.mockResolvedValue(
+				new Response(`
+      <table class="table ${tableClass}">
+        <tbody><tr><td>${range}</td><td>새내기 미리배움터</td></tr></tbody>
+      </table>
+      <table class="table more_year"><tbody></tbody></table>
+    `),
+			);
+
+			const events = await getEventsFromSite(year);
+
+			expect(events).toEqual([
+				{
+					start: new Date(start),
+					end: new Date(end),
+					title: "새내기 미리배움터",
+				},
+			]);
+		},
+	);
 
 	it("should throw on network error", async () => {
 		fetchMock.mockRejectedValue(new Error("Network error"));
@@ -153,7 +184,7 @@ describe("Parser", () => {
 
 	it("should skip events with missing start date", async () => {
 		const htmlMissingDate = `
-      <table>
+      <table class="more_year">
         <tbody>
           <tr>
             <td></td>
@@ -175,19 +206,34 @@ describe("Parser", () => {
 		expect(events[0].title).toBe("정상 이벤트");
 	});
 
-	it("should handle malformed HTML gracefully", async () => {
-		const malformedHtml = "<div>Not a table</div>";
+	it.each([
+		["no table", "<div>Not a table</div>"],
+		[
+			"only another table",
+			"<table><tbody><tr><td>점검 중</td></tr></tbody></table>",
+		],
+	])("should throw when the page has %s", async (_case, html) => {
+		fetchMock.mockResolvedValue(new Response(html));
 
-		fetchMock.mockResolvedValue(new Response(malformedHtml));
+		await expect(getEventsFromSite(2024)).rejects.toThrow("year table");
+	});
 
-		const events = await getEventsFromSite(2024);
+	it("should return no events for a year the site has not published", async () => {
+		// The site answers such a year with both tables and no rows
+		fetchMock.mockResolvedValue(
+			new Response(`
+      <table class="knue_calendar"><tbody><tr><td>1</td><td>2</td></tr></tbody></table>
+      <table class="table responsive more_month"><tbody></tbody></table>
+      <table class="table more_year"><tbody></tbody></table>
+    `),
+		);
 
-		expect(events).toEqual([]);
+		await expect(getEventsFromSite(2035)).resolves.toEqual([]);
 	});
 
 	it("should handle events with missing title gracefully", async () => {
 		const htmlMissingTitle = `
-      <table>
+      <table class="more_year">
         <tbody>
           <tr>
             <td>03 . 01</td>
@@ -207,7 +253,7 @@ describe("Parser", () => {
 	it("should truncate long titles", async () => {
 		const longTitle = "A".repeat(50); // Longer than 45 chars
 		const htmlLongTitle = `
-      <table>
+      <table class="more_year">
         <tbody>
           <tr>
             <td>03 . 01</td>
@@ -227,7 +273,7 @@ describe("Parser", () => {
 
 	it("should handle events with missing start date gracefully", async () => {
 		const htmlMissingStart = `
-      <table>
+      <table class="more_year">
         <tbody>
           <tr>
             <td></td>
@@ -246,7 +292,7 @@ describe("Parser", () => {
 
 	it("should handle events with missing end date gracefully", async () => {
 		const htmlMissingEnd = `
-      <table>
+      <table class="more_year">
         <tbody>
           <tr>
             <td>03 . 01</td>
@@ -274,7 +320,7 @@ describe("Parser", () => {
 
 	it("should extract title when extra markup (badges, icons) exists", async () => {
 		const htmlWithBadge = `
-      <table>
+      <table class="more_year">
         <tbody>
           <tr>
             <td>03 . 01</td>

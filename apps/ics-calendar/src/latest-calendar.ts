@@ -66,7 +66,7 @@ const generateAndSaveIcs = async (env: Env): Promise<CalendarSnapshot> => {
 		throw new Error("No events found from site");
 	}
 
-	const calendar = createCalendarWithEvents(events);
+	const calendar = await createCalendarWithEvents(events);
 	const icsString = calendar.toString();
 	const updatedAt = new Date().toISOString();
 	const etag = await generateEtag(icsString);
