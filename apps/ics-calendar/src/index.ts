@@ -1,6 +1,7 @@
 import { CACHE_CONFIG, CACHE_KEY } from "./constants";
 import { type LatestCalendar, loadLatestCalendar } from "./latest-calendar";
 import type { Env } from "./types";
+import { matchesIfNoneMatch } from "./utils/etag";
 import { log } from "./utils/logger";
 import { getCacheStatus } from "./utils/status";
 
@@ -61,7 +62,7 @@ export default {
 				}
 				if (cachedResponse) {
 					const cachedEtag = cachedResponse.headers.get("etag");
-					if (cachedEtag && ifNoneMatch === cachedEtag) {
+					if (cachedEtag && matchesIfNoneMatch(ifNoneMatch, cachedEtag)) {
 						log("info", "Returning 304 Not Modified (HTTP cache hit)");
 						return buildNotModifiedResponse(cachedResponse);
 					}
@@ -78,7 +79,7 @@ export default {
 				}
 
 				const icsResponse = buildIcsResponse(calendar);
-				if (ifNoneMatch === calendar.etag) {
+				if (matchesIfNoneMatch(ifNoneMatch, calendar.etag)) {
 					log("info", "Returning 304 Not Modified");
 					return buildNotModifiedResponse(icsResponse);
 				}
