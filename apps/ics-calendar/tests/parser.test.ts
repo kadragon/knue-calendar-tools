@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { REQUEST_CONFIG } from "../src/constants";
 import { getEventsFromSite } from "../src/parser";
 import { mockHtmlResponse } from "./helpers/mocks";
 
@@ -124,13 +125,30 @@ describe("Parser", () => {
 		expect(springStart?.start.getFullYear()).toBe(2024);
 	});
 
-	it("should return empty array on network error", async () => {
+	it("should throw on network error", async () => {
 		fetchMock.mockRejectedValue(new Error("Network error"));
 
-		const events = await getEventsFromSite(2024);
-
-		expect(events).toEqual([]);
+		await expect(getEventsFromSite(2024)).rejects.toThrow("Network error");
 		expect(fetchMock).toHaveBeenCalledTimes(1); // Should be called once, no retry
+	});
+
+	it("should throw on an HTTP error status", async () => {
+		fetchMock.mockResolvedValue(new Response("down", { status: 500 }));
+
+		await expect(getEventsFromSite(2024)).rejects.toThrow("HTTP 500");
+	});
+
+	it("should abort a site request that exceeds the timeout", async () => {
+		const timeout = vi
+			.spyOn(AbortSignal, "timeout")
+			.mockReturnValue(AbortSignal.abort(new Error("timed out")));
+		fetchMock.mockImplementation(async (_url, init) => {
+			init?.signal?.throwIfAborted();
+			return new Response(mockHtmlResponse);
+		});
+
+		await expect(getEventsFromSite(2024)).rejects.toThrow("timed out");
+		expect(timeout).toHaveBeenCalledWith(REQUEST_CONFIG.timeoutMs);
 	});
 
 	it("should skip events with missing start date", async () => {
@@ -248,12 +266,10 @@ describe("Parser", () => {
 		expect(events[0].end).toEqual(new Date("2024-03-01"));
 	});
 
-	it("should handle non-Error network exceptions", async () => {
+	it("should rethrow non-Error network exceptions", async () => {
 		fetchMock.mockRejectedValue("String network error");
 
-		const events = await getEventsFromSite(2024);
-
-		expect(events).toEqual([]);
+		await expect(getEventsFromSite(2024)).rejects.toBe("String network error");
 	});
 
 	it("should extract title when extra markup (badges, icons) exists", async () => {
