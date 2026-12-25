@@ -258,8 +258,8 @@ export async function processNewItem(
   return executeItemPlan(env, feedId, item.id, plan, accessToken, existingEvents, deadline);
 }
 
-// Descriptions of different posts look alike because each ends with nearly the same link. A distant
-// event is matched by title alone, so that a different event at the same time is still added.
+// Short summaries of different posts can read alike. A distant event is matched by title alone, so
+// that a different event at the same time is still added.
 function matchDistantEventByTitle(event: GoogleCalendarEvent, now: Date): GoogleCalendarEvent {
   const start = event.start?.dateTime ?? `${event.start?.date}T00:00:00+09:00`;
   const distant = Date.parse(start) >= now.getTime() + DESCRIPTION_MATCH_DAYS * DAY_MS;

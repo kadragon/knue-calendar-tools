@@ -1,6 +1,7 @@
 import type { CalendarEventInput, ProcessedRecord } from "../types.js";
 import type { GoogleCalendarEvent } from "./calendar.js";
 import { LEGACY_FEED_ID } from "./state.js";
+import { withoutLinks } from "./transforms.js";
 
 export function normalizedLevenshtein(a: string, b: string): number {
   const source = a.trim().toLowerCase();
@@ -142,7 +143,7 @@ export async function isDuplicate(
   options: { threshold: number; meta?: ProcessedRecord },
 ): Promise<boolean> {
   const normalizedTitle = normalizeText(candidate.title);
-  const normalizedDescription = normalizeText(candidate.description);
+  const normalizedDescription = normalizeText(withoutLinks(candidate.description));
   const day = candidate.startDate;
   const inputTimeRange = getInputTimeRange(candidate, day);
 
@@ -181,14 +182,16 @@ export async function isDuplicate(
       continue;
     }
 
-    // 4. Compare title and description similarity
+    // 4. Compare title and description similarity. The links are left out: they differ by a few
+    // digits between posts, so they make short descriptions of different events look alike.
     const titleScore = normalizedLevenshtein(
       normalizedTitle,
       normalizeText(event.summary ?? ""),
     );
-    const descScore = normalizedLevenshtein(
+    // Two empty texts score 1, but a description that held only links says nothing about the event.
+    const descScore = normalizedDescription === "" ? 0 : normalizedLevenshtein(
       normalizedDescription,
-      normalizeText(event.description ?? ""),
+      normalizeText(withoutLinks(event.description ?? "")),
     );
     const maxScore = Math.max(titleScore, descScore);
     if (maxScore >= options.threshold) {
