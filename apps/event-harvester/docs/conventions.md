@@ -19,10 +19,10 @@ ESM with NodeNext module resolution — **relative imports must use `.js` extens
 
 ```ts
 // CORRECT
-import { fetchRssFeed } from './lib/rss.js';
+import { fetchRssFeed } from './lib/knue.js';
 
 // WRONG — fails at runtime under NodeNext
-import { fetchRssFeed } from './lib/rss';
+import { fetchRssFeed } from './lib/knue';
 ```
 
 ## Environment Variable Pattern

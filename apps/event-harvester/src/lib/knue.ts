@@ -1,0 +1,87 @@
+import { Buffer } from "node:buffer";
+import type { RssItem } from "../types.js";
+import { getFileType } from "./utils.js";
+
+/** An image in a format the AI Gateway model reads. */
+export interface AnnouncementImage {
+  base64: string;
+  mimeType: "image/png" | "image/jpeg" | "image/gif" | "image/webp";
+}
+
+const USER_AGENT = "knue-event-harvester/1.0";
+const TIMEOUT_MS = 15_000;
+const IMAGE_HOSTS = ["www.knue.ac.kr", "knue.ac.kr"];
+const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+
+export async function fetchRssFeed(url: string): Promise<string> {
+  const response = await fetch(url, {
+    headers: { "User-Agent": USER_AGENT },
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+  if (!response.ok) throw new Error(`RSS fetch failed: ${response.status}`);
+  return response.text();
+}
+
+/** Decides by content, not by the Content-Type header. */
+function detectImageType(bytes: Buffer): AnnouncementImage["mimeType"] | undefined {
+  if (bytes.subarray(0, 8).toString("hex") === "89504e470d0a1a0a") return "image/png";
+  if (bytes.subarray(0, 3).toString("hex") === "ffd8ff") return "image/jpeg";
+  const header = bytes.toString("ascii", 0, 6);
+  if (header === "GIF87a" || header === "GIF89a") return "image/gif";
+  if (bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP") {
+    return "image/webp";
+  }
+  return undefined;
+}
+
+/**
+ * Fetch the image attached to an announcement. Null when there is none to read: no image file,
+ * another host, a missing or oversized file, or an unknown format. Throws when a retry may
+ * succeed.
+ */
+export async function fetchAttachmentImage(
+  attachment: RssItem["attachment"],
+): Promise<AnnouncementImage | null> {
+  if (!attachment?.url || getFileType(attachment.filename) !== "image") return null;
+  if (!URL.canParse(attachment.url)) return null;
+  const source = new URL(attachment.url);
+  if (source.protocol !== "https:" || !IMAGE_HOSTS.includes(source.hostname)) return null;
+
+  const response = await fetch(source, {
+    headers: { "User-Agent": USER_AGENT },
+    redirect: "manual",
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+  if (!response.ok) {
+    await response.body?.cancel();
+    if (response.status === 429 || response.status >= 500) {
+      throw new Error(`Announcement image temporarily unavailable (${response.status})`);
+    }
+    return null;
+  }
+  const contentLength = Number(response.headers.get("content-length") ?? 0);
+  if (contentLength > MAX_IMAGE_BYTES || !response.body) {
+    await response.body?.cancel();
+    return null;
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      length += value.length;
+      if (length > MAX_IMAGE_BYTES) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = Buffer.concat(chunks, length);
+  const mimeType = detectImageType(bytes);
+  return mimeType ? { base64: bytes.toString("base64"), mimeType } : null;
+}

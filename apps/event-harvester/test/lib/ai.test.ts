@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { AiResponseParseError, extractTextFromImage, generateSummary, generateEventInfos, type AiEnv } from '../../src/lib/ai.js';
-import type { PreviewContent, RssItem } from '../../src/types.js';
+import type { AnnouncementImage } from '../../src/lib/knue.js';
+import type { RssItem } from '../../src/types.js';
 
 // Mock fetch globally
 const fetchMock = vi.fn();
@@ -147,13 +148,9 @@ describe('AI Module', () => {
     it('should extract text from image successfully', async () => {
       fetchMock.mockResolvedValueOnce(gatewayOk({ extractedText: '추출된 텍스트' }));
 
-      const preview: PreviewContent = {
-        sourceType: 'image',
-        imageBase64: 'base64-image-data',
-        contentType: 'image/png',
-      };
+      const image: AnnouncementImage = { base64: 'base64-image-data', mimeType: 'image/png' };
 
-      const result = await extractTextFromImage(mockEnv, preview);
+      const result = await extractTextFromImage(mockEnv, image);
 
       expect(result).toBe('추출된 텍스트');
       expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -172,69 +169,28 @@ describe('AI Module', () => {
       });
     });
 
-    it('should avoid sending an unsupported image type to AI Gateway', async () => {
-      const preview: PreviewContent = {
-        sourceType: 'image',
-        imageBase64: 'data',
-        contentType: 'image/svg+xml',
-      };
-
-      expect(await extractTextFromImage(mockEnv, preview)).toBeUndefined();
-      expect(fetchMock).not.toHaveBeenCalled();
-    });
-
-    it('should return undefined for non-image content', async () => {
-      const preview: PreviewContent = {
-        sourceType: 'text',
-        text: 'some text',
-      };
-
-      const result = await extractTextFromImage(mockEnv, preview);
-      expect(result).toBeUndefined();
-      expect(fetchMock).not.toHaveBeenCalled();
-    });
-
-    it('should return undefined for image without base64 data', async () => {
-      const preview: PreviewContent = {
-        sourceType: 'image',
-      };
-
-      const result = await extractTextFromImage(mockEnv, preview);
-      expect(result).toBeUndefined();
-      expect(fetchMock).not.toHaveBeenCalled();
-    });
-
     it('rejects on AI Gateway error so the caller can retry the image', async () => {
       fetchMock.mockResolvedValueOnce(gatewayError(429, 'Rate limited'));
 
-      const preview: PreviewContent = {
-        sourceType: 'image',
-        imageBase64: 'data',
-      };
+      const image: AnnouncementImage = { base64: 'data', mimeType: 'image/jpeg' };
 
-      await expect(extractTextFromImage(mockEnv, preview)).rejects.toThrow('AI Gateway request failed (429)');
+      await expect(extractTextFromImage(mockEnv, image)).rejects.toThrow('AI Gateway request failed (429)');
     });
 
     it('should handle malformed OCR JSON response', async () => {
       fetchMock.mockResolvedValueOnce(gatewayReply('not json'));
 
-      const preview: PreviewContent = {
-        sourceType: 'image',
-        imageBase64: 'data',
-      };
+      const image: AnnouncementImage = { base64: 'data', mimeType: 'image/jpeg' };
 
-      await expect(extractTextFromImage(mockEnv, preview)).rejects.toThrow(SyntaxError);
+      await expect(extractTextFromImage(mockEnv, image)).rejects.toThrow(SyntaxError);
     });
 
     it('should handle OCR response without extractedText', async () => {
       fetchMock.mockResolvedValueOnce(gatewayOk({ otherField: 'value' }));
 
-      const preview: PreviewContent = {
-        sourceType: 'image',
-        imageBase64: 'data',
-      };
+      const image: AnnouncementImage = { base64: 'data', mimeType: 'image/jpeg' };
 
-      await expect(extractTextFromImage(mockEnv, preview)).rejects.toThrow('AI Gateway returned no image extraction');
+      await expect(extractTextFromImage(mockEnv, image)).rejects.toThrow('AI Gateway returned no image extraction');
     });
   });
 
