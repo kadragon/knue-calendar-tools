@@ -226,6 +226,29 @@ describe('one item through the real modules', () => {
       expect(times).toEqual(expected);
     });
 
+    it.each([
+      ['one day', '2026-04-20', [
+        [{ dateTime: '2026-04-20T09:00:00+09:00' }, { dateTime: '2026-04-20T09:00:00+09:00' }],
+      ]],
+      ['three days', '2026-04-22', [
+        [{ dateTime: '2026-04-20T09:00:00+09:00' }, { dateTime: '2026-04-22T09:00:00+09:00' }],
+      ]],
+      ['five days', '2026-04-24', [
+        [{ dateTime: '2026-04-20T09:00:00+09:00' }, { dateTime: '2026-04-20T09:00:00+09:00' }],
+        [{ date: '2026-04-24' }, { date: '2026-04-25' }],
+      ]],
+    ])('keeps the only stated start time of an event of %s', async (_name, endDate, expected) => {
+      extracted = { ...extracted, endDate, startTime: '09:00', endTime: null };
+
+      await process(item());
+
+      const times = sentTo(EVENTS_URL).map(({ init }) => {
+        const { start, end } = JSON.parse(init.body as string);
+        return [start, end];
+      });
+      expect(times).toEqual(expected);
+    });
+
     it('resumes a saved split plan whose parts end before they start', async () => {
       const part = (title: string, date: string) => ({
         input: { title, description: '설명', startDate: date, endDate: date, startTime: '14:00', endTime: '12:00' },
