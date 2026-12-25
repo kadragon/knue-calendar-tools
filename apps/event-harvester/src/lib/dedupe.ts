@@ -1,4 +1,5 @@
 import type { CalendarEventInput, ProcessedRecord } from "../types.js";
+import { SUMMARY_FALLBACK } from "./ai.js";
 import type { GoogleCalendarEvent } from "./calendar.js";
 import { LEGACY_FEED_ID } from "./state.js";
 import { withoutLinks } from "./transforms.js";
@@ -33,6 +34,11 @@ export function normalizedLevenshtein(a: string, b: string): number {
 
 function normalizeText(text: string | undefined): string {
   return (text ?? "").replace(/\s+/g, " ").trim();
+}
+
+function comparableDescription(description: string): string {
+  const text = normalizeText(withoutLinks(description));
+  return text === SUMMARY_FALLBACK ? "" : text;
 }
 
 /**
@@ -143,7 +149,7 @@ export async function isDuplicate(
   options: { threshold: number; meta?: ProcessedRecord },
 ): Promise<boolean> {
   const normalizedTitle = normalizeText(candidate.title);
-  const normalizedDescription = normalizeText(withoutLinks(candidate.description));
+  const normalizedDescription = comparableDescription(candidate.description);
   const day = candidate.startDate;
   const inputTimeRange = getInputTimeRange(candidate, day);
 
@@ -188,10 +194,10 @@ export async function isDuplicate(
       normalizedTitle,
       normalizeText(event.summary ?? ""),
     );
-    // Two empty texts score 1, but a description that held only links says nothing about the event.
+    // Two empty texts score 1, so ignore descriptions with only links or a failure message.
     const descScore = normalizedDescription === "" ? 0 : normalizedLevenshtein(
       normalizedDescription,
-      normalizeText(withoutLinks(event.description ?? "")),
+      comparableDescription(event.description ?? ""),
     );
     const maxScore = Math.max(titleScore, descScore);
     if (maxScore >= options.threshold) {

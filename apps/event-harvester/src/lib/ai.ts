@@ -21,8 +21,10 @@ type ChatMessage = { role: "system" | "user"; content: string | Array<TextPart |
 
 const AI_TIMEOUT_MS = 30_000;
 
+export const SUMMARY_FALLBACK = "요약 정보를 생성하지 못했습니다.";
+
 const JSON_FALLBACK: AiSummary = {
-  summary: "요약 정보를 생성하지 못했습니다.",
+  summary: SUMMARY_FALLBACK,
   highlights: [],
   actionItems: [],
   links: [],

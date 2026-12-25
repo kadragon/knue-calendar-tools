@@ -427,6 +427,18 @@ describe('one item through the real modules', () => {
       </item></channel></rss>`);
     });
 
+    // Trace: AC-2
+    it('still skips a similar title when the second summary fails', async () => {
+      listEvent(extracted.startDate, 'Synthetic workshop 2026', 'Workshop details');
+      answer = (name) => {
+        if (name === 'announcement_summary') throw new Error('Gateway unavailable');
+        return { events: [{ ...extracted, title: 'Synthetic workshop 2026!' }] };
+      };
+
+      expect(await run(env, [feed])).toMatchObject({ processed: 1, created: 0, itemFailed: 0 });
+      expect(state.records.get('70')?.eventId).toBe('duplicate-skip');
+    });
+
     it.each([
       ['20 days away', '2026-05-06'],
       ['45 days away', '2026-05-31'],
@@ -461,6 +473,8 @@ describe('one item through the real modules', () => {
   });
 
   it.each([
+    // Trace: AC-1
+    ['both summaries failing', '2026-05-06', null],
     ['short summaries', '2026-05-06', ['과학 특강', '수학 특강']],
     ['the same summary 45 days away', '2026-05-31', ['특별 강연', '특별 강연']],
   ])('adds two events at the same time from two posts in one run, with %s', async (_label, day, summaries) => {
@@ -475,9 +489,10 @@ describe('one item through the real modules', () => {
       <description>본문</description>
     </item>`).join('')}</channel></rss>`);
     answer = (name, prompt) => {
+      if (name === 'announcement_summary' && !summaries) throw new Error('Gateway unavailable');
       const index = prompt.includes('과학') ? 0 : 1;
       return name === 'announcement_summary'
-        ? { summary: summaries[index], highlights: [], actionItems: [], links: [] }
+        ? { summary: summaries?.[index], highlights: [], actionItems: [], links: [] }
         : { events: [{ ...extracted, title: posts[index][1], startDate: day, endDate: day }] };
     };
 
