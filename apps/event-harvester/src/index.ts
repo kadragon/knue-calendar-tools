@@ -59,6 +59,8 @@ const MAX_ITEMS_PER_RUN = 20;
 const MAX_PENDING_RETRIES_PER_FEED = 5;
 // Posts announce events months ahead. Bounded because an endless recurring event has no last page.
 const DUPLICATE_LOOKAHEAD_DAYS = 365;
+const DESCRIPTION_MATCH_DAYS = 30;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 interface HarvestBudget {
   remaining: number;
@@ -256,6 +258,14 @@ export async function processNewItem(
   return executeItemPlan(env, feedId, item.id, plan, accessToken, existingEvents, deadline);
 }
 
+// Descriptions of different posts look alike because each ends with nearly the same link. A distant
+// event is matched by title alone, so that a different event at the same time is still added.
+function matchDistantEventByTitle(event: GoogleCalendarEvent, now: Date): GoogleCalendarEvent {
+  const start = event.start?.dateTime ?? `${event.start?.date}T00:00:00+09:00`;
+  const distant = Date.parse(start) >= now.getTime() + DESCRIPTION_MATCH_DAYS * DAY_MS;
+  return distant ? { ...event, description: undefined } : event;
+}
+
 export async function run(
   env: Env,
   feeds: readonly FeedSource[] = FEEDS,
@@ -264,9 +274,9 @@ export async function run(
   const accessToken = await obtainAccessToken(env);
   const lookbackDays = Number.parseInt(env.LOOKBACK_DAYS ?? "60", 10);
   const now = new Date();
-  const start = new Date(now.getTime() - lookbackDays * 24 * 60 * 60 * 1000);
-  const end = new Date(now.getTime() + DUPLICATE_LOOKAHEAD_DAYS * 24 * 60 * 60 * 1000);
-  const [existing, similarityThreshold] = await Promise.all([
+  const start = new Date(now.getTime() - lookbackDays * DAY_MS);
+  const end = new Date(now.getTime() + DUPLICATE_LOOKAHEAD_DAYS * DAY_MS);
+  const [listed, similarityThreshold] = await Promise.all([
     listEvents(env, accessToken, {
       timeMin: start.toISOString(),
       timeMax: end.toISOString(),
@@ -274,6 +284,7 @@ export async function run(
     Promise.resolve(Number.parseFloat(env.SIMILARITY_THRESHOLD ?? "0.85")),
   ]);
 
+  const existing = listed.map((event) => matchDistantEventByTitle(event, now));
   const total: HarvestStats = { ...EMPTY_STATS };
 
   for (const feed of feeds) {

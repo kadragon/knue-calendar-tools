@@ -403,37 +403,57 @@ describe('one item through the real modules', () => {
     });
   };
 
-  it.each([
-    ['20 days away', '2026-05-06'],
-    ['45 days away', '2026-05-31'],
-  ])('does not add an event %s again for a second post', async (_label, day) => {
-    await useServiceAccount();
-    const known = {
-      id: 'first-post',
-      summary: '교육연구 국제 학술 세미나 개최 안내',
-      start: { dateTime: `${day}T09:00:00+09:00` },
-      end: { dateTime: `${day}T10:00:00+09:00` },
-      extendedProperties: { private: { nttNo: '60', feedId: FEED_ID } },
-    };
-    lookup = (path) => {
-      const timeMax = new URLSearchParams(path.split('?')[1]).get('timeMax')!;
-      const listed = Date.parse(known.start.dateTime) < Date.parse(timeMax);
-      return Response.json({ items: listed ? [known] : [] });
-    };
-    image = () => new Response(`<rss><channel><item>
-      <title>세미나 재안내</title>
-      <link>https://www.knue.ac.kr/notice?nttNo=70</link>
-      <pubDate>2026-04-16</pubDate>
-      <description>본문</description>
-    </item></channel></rss>`);
-    extracted = {
-      ...extracted, title: '교육연구 국제 학술 세미나 개최 재안내', startDate: day, endDate: day,
+  describe('a second post on the day of a listed event', () => {
+    const postUrl = (id: string) =>
+      `https://www.knue.ac.kr/www/selectBbsNttView.do?key=809&bbsNo=28&nttNo=${id}`;
+    const listEvent = (day: string, summary: string, description: string) => {
+      const start = `${day}T09:00:00+09:00`;
+      const known = {
+        id: 'first-post', summary, description,
+        start: { dateTime: start }, end: { dateTime: `${day}T10:00:00+09:00` },
+        extendedProperties: { private: { nttNo: '60', feedId: FEED_ID } },
+      };
+      lookup = (path) => {
+        const timeMax = new URLSearchParams(path.split('?')[1]).get('timeMax')!;
+        return Response.json({ items: Date.parse(start) < Date.parse(timeMax) ? [known] : [] });
+      };
     };
 
-    expect(await run(env, [feed])).toMatchObject({ processed: 1, created: 0, itemFailed: 0 });
+    beforeEach(async () => {
+      await useServiceAccount();
+      image = () => new Response(`<rss><channel><item>
+        <title>행사</title>
+        <link><![CDATA[${postUrl('70')}]]></link>
+        <pubDate>2026-04-16</pubDate>
+        <description>본문</description>
+      </item></channel></rss>`);
+    });
 
-    expect(sentTo(EVENTS_URL).filter(({ init }) => init.method === 'POST')).toEqual([]);
-    expect(state.records.get('70')?.eventId).toBe('duplicate-skip');
+    it.each([
+      ['20 days away', '2026-05-06'],
+      ['45 days away', '2026-05-31'],
+    ])('is not added again under a similar title, %s', async (_label, day) => {
+      listEvent(day, '교육연구 국제 학술 세미나 개최 안내', '');
+      extracted = {
+        ...extracted, title: '교육연구 국제 학술 세미나 개최 재안내', startDate: day, endDate: day,
+      };
+
+      expect(await run(env, [feed])).toMatchObject({ processed: 1, created: 0, itemFailed: 0 });
+
+      expect(sentTo(EVENTS_URL).filter(({ init }) => init.method === 'POST')).toEqual([]);
+      expect(state.records.get('70')?.eventId).toBe('duplicate-skip');
+    });
+
+    // The link every description ends with makes two short descriptions look alike.
+    it.each([
+      ['skipped 20 days away', '2026-05-06', 0],
+      ['added 45 days away', '2026-05-31', 1],
+    ])('with another title and a similar description is %s', async (_label, day, created) => {
+      listEvent(day, '수학 특강', `강연\n\n관련 링크:\n- ${postUrl('60')}`);
+      extracted = { ...extracted, title: '과학 특강', startDate: day, endDate: day };
+
+      expect(await run(env, [feed])).toMatchObject({ processed: 1, created, itemFailed: 0 });
+    });
   });
 
   it('requests the feed as the harvester and reports a failed one', async () => {
