@@ -193,14 +193,19 @@ export async function listEvents(
   return allEvents;
 }
 
+/**
+ * Create the event under an ID the caller derives from its source, so a repeated call finds the
+ * event of an earlier one instead of adding a second. Throws when the ID belongs to another post.
+ */
 export async function createEvent(
   env: CalendarEnv,
   token: string,
-  input: CalendarEventInput,
-  meta: ProcessedRecord,
-  descriptionExtras?: Record<string, unknown>,
-  attachments?: GoogleCalendarAttachment[],
-  eventId?: string,
+  { eventId, input, meta, attachment }: {
+    eventId: string;
+    input: CalendarEventInput;
+    meta: ProcessedRecord;
+    attachment?: GoogleCalendarAttachment;
+  },
 ): Promise<GoogleCalendarEvent> {
   const startDate = input.startDate;
   const endDate = input.endDate;
@@ -222,7 +227,7 @@ export async function createEvent(
   }
 
   const body: Record<string, unknown> = {
-    ...(eventId ? { id: eventId } : {}),
+    id: eventId,
     summary: input.title,
     description: input.description,
     start,
@@ -231,27 +236,23 @@ export async function createEvent(
       private: {
         nttNo: meta.nttNo,
         hash: meta.hash,
-        ...Object.fromEntries(
-          Object.entries(descriptionExtras ?? {}).map(([key, value]) => [
-            key,
-            typeof value === "string" ? value : JSON.stringify(value),
-          ]),
-        ),
-        ...(eventId ? { knueHarvestId: eventId, nttNo: meta.nttNo, feedId: meta.feedId } : {}),
+        summaryHash: meta.hash,
+        feedId: meta.feedId,
+        knueHarvestId: eventId,
       },
     },
   };
 
   // AC-4, AC-5: Google Calendar attachments 추가
-  if (attachments && attachments.length > 0) {
-    body.attachments = attachments;
+  if (attachment) {
+    body.attachments = [attachment];
   }
 
   // Google Calendar API requires supportsAttachments=true when attachments are present
   const url = new URL(
     `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(env.GOOGLE_CALENDAR_ID)}/events`,
   );
-  if (attachments && attachments.length > 0) {
+  if (attachment) {
     url.searchParams.set("supportsAttachments", "true");
   }
 
@@ -266,7 +267,7 @@ export async function createEvent(
     body: JSON.stringify(body),
   });
 
-  if (response.status === 409 && eventId) {
+  if (response.status === 409) {
     url.pathname += `/${encodeURIComponent(eventId)}`;
     url.search = "";
     const existing = await fetch(url.toString(), {
@@ -291,10 +292,17 @@ export async function createEvent(
   }
 
   const event = await response.json() as GoogleCalendarEvent;
-  if (eventId && event?.id !== eventId) {
+  if (event?.id !== eventId) {
     throw new Error("Google Calendar event ID mismatch");
   }
   return event;
+}
+
+/** Link to the event in the Google Calendar web UI. */
+export function eventUrl(env: CalendarEnv, event: GoogleCalendarEvent): string {
+  if (event.htmlLink != null) return event.htmlLink;
+  const eid = base64UrlEncode(new TextEncoder().encode(`${event.id} ${env.GOOGLE_CALENDAR_ID}`));
+  return `https://calendar.google.com/calendar/u/0/r/event?eid=${eid}`;
 }
 
 function addDays(date: string, days: number): string {

@@ -3,6 +3,7 @@ import {
   obtainAccessToken,
   listEvents,
   createEvent,
+  eventUrl,
   type CalendarEnv,
   type GoogleCalendarEvent,
 } from "./lib/calendar.js";
@@ -68,15 +69,6 @@ function claimAttempt(budget: HarvestBudget): boolean {
   if (budget.remaining <= 0 || Date.now() >= budget.deadline) return false;
   budget.remaining -= 1;
   return true;
-}
-
-function buildCalendarEventUrl(eventId: string, calendarId: string): string {
-  const eidRaw = `${eventId} ${calendarId}`;
-  const eidEncoded = btoa(eidRaw)
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=/g, '');
-  return `https://calendar.google.com/calendar/u/0/r/event?eid=${eidEncoded}`;
 }
 
 async function fetchRssFeed(url: string): Promise<string> {
@@ -292,12 +284,9 @@ async function executeItemPlan(
     if (Date.now() >= deadline) throw new Error("Harvest time budget exhausted");
     const event = plan.events[index];
     const eventId = await stableEventId(feedId, itemId, index);
-    createdEvents.push(await createEvent(
-      env, accessToken, event.input, event.meta,
-      { summaryHash: event.hash, feedId },
-      plan.attachment ? [plan.attachment] : undefined,
-      eventId,
-    ));
+    createdEvents.push(await createEvent(env, accessToken, {
+      eventId, input: event.input, meta: event.meta, attachment: plan.attachment,
+    }));
     await putPendingPlan(env, feedId, itemId, plan);
   }
 
@@ -314,11 +303,10 @@ async function executeItemPlan(
   for (const [index, event] of createdEvents.entries()) {
     if (!existingEvents.some((known) => known.id === event.id)) existingEvents.push(event);
     if (Date.now() >= deadline) continue;
-    const eventUrl = event.htmlLink ?? buildCalendarEventUrl(event.id, env.GOOGLE_CALENDAR_ID);
     await sendNotification({
       eventTitle: plan.events[index].input.title,
       rssUrl: plan.rssUrl,
-      eventUrl,
+      eventUrl: eventUrl(env, event),
     }, env);
   }
   return createdEvents;
