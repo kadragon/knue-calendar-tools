@@ -81,27 +81,34 @@ export function withValidPartTimes(part: CalendarEventInput): CalendarEventInput
   return { ...part, startTime: time, endTime: time };
 }
 
+/**
+ * An event with only an end time (a deadline) gets the start time a timed insert needs: the end
+ * time itself on a single day, else midnight, so the first day is covered. When such an event is
+ * split, the start part stays all-day, because the end time says nothing about the first day.
+ */
 export function splitLongEvent(eventInput: CalendarEventInput): CalendarEventInput[] {
-  const duration = calculateDaysDuration(eventInput.startDate, eventInput.endDate);
-  if (duration <= 3) return [eventInput];
+  const { startDate, endDate, startTime, endTime } = eventInput;
+  const duration = calculateDaysDuration(startDate, endDate);
+  if (duration <= 3) {
+    if (startTime || !endTime) return [eventInput];
+    return [{ ...eventInput, startTime: startDate === endDate ? endTime : "00:00" }];
+  }
 
-  const formattedStartDate = formatDateForDisplay(eventInput.startDate);
-  const formattedEndDate = formatDateForDisplay(eventInput.endDate);
+  const formattedStartDate = formatDateForDisplay(startDate);
+  const formattedEndDate = formatDateForDisplay(endDate);
 
   const startEvent: CalendarEventInput = {
     ...eventInput,
     title: `${eventInput.title} (~${formattedEndDate})`,
-    endDate: eventInput.startDate,
-    startTime: eventInput.startTime,
-    endTime: eventInput.endTime,
+    endDate: startDate,
+    endTime: startTime ? endTime : undefined,
   };
 
   const endEvent: CalendarEventInput = {
     ...eventInput,
     title: `${eventInput.title} (${formattedStartDate}~)`,
-    startDate: eventInput.endDate,
-    startTime: eventInput.startTime,
-    endTime: eventInput.endTime,
+    startDate: endDate,
+    startTime: startTime ?? endTime,
   };
 
   return [startEvent, endEvent].map(withValidPartTimes);

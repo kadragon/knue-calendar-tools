@@ -62,6 +62,7 @@ describe('one item through the real modules', () => {
   let insert: (id: string) => Response;
   let lookup: (id: string) => Response;
   let ocr: () => Response;
+  let extracted: Record<string, unknown>;
 
   const item = (attachment?: RssItem['attachment']): RssItem => ({
     id: '70',
@@ -101,6 +102,10 @@ describe('one item through the real modules', () => {
     insert = (id) => Response.json({ id });
     lookup = () => new Response(null, { status: 500 });
     ocr = () => completion({ extractedText: '포스터 글자' });
+    extracted = {
+      title: '세미나', description: '설명', startDate: '2026-04-20', endDate: '2026-04-20',
+      startTime: '09:00', endTime: '10:00',
+    };
     vi.stubGlobal('fetch', async (input: string | URL, init: RequestInit = {}) => {
       const url = String(input);
       sent.push({ url, init });
@@ -111,12 +116,7 @@ describe('one item through the real modules', () => {
           case 'announcement_summary':
             return completion({ summary: '요약', highlights: [], actionItems: [], links: [] });
           default:
-            return completion({
-              events: [{
-                title: '세미나', description: '설명', startDate: '2026-04-20', endDate: '2026-04-20',
-                startTime: '09:00', endTime: '10:00',
-              }],
-            });
+            return completion({ events: [extracted] });
         }
       }
       if (url.startsWith(EVENTS_URL)) {
@@ -201,6 +201,29 @@ describe('one item through the real modules', () => {
       expect(state.records.get('70')).toEqual({
         eventId: id, nttNo: '70', processedAt: NOW.toISOString(), hash, feedId: FEED_ID,
       });
+    });
+
+    it.each([
+      ['one day', '2026-04-24', [
+        [{ dateTime: '2026-04-24T17:00:00+09:00' }, { dateTime: '2026-04-24T17:00:00+09:00' }],
+      ]],
+      ['three days', '2026-04-22', [
+        [{ dateTime: '2026-04-22T00:00:00+09:00' }, { dateTime: '2026-04-24T17:00:00+09:00' }],
+      ]],
+      ['five days', '2026-04-20', [
+        [{ date: '2026-04-20' }, { date: '2026-04-21' }],
+        [{ dateTime: '2026-04-24T17:00:00+09:00' }, { dateTime: '2026-04-24T17:00:00+09:00' }],
+      ]],
+    ])('keeps the only stated end time of an event of %s', async (_name, startDate, expected) => {
+      extracted = { ...extracted, startDate, endDate: '2026-04-24', startTime: null, endTime: '17:00' };
+
+      await process(item());
+
+      const times = sentTo(EVENTS_URL).map(({ init }) => {
+        const { start, end } = JSON.parse(init.body as string);
+        return [start, end];
+      });
+      expect(times).toEqual(expected);
     });
 
     it('resumes a saved split plan whose parts end before they start', async () => {
