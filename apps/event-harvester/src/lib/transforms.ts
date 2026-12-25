@@ -3,6 +3,7 @@ import { deduplicateLinks } from "./utils.js";
 
 const MAX_HIGHLIGHTS = 4;
 const MAX_ACTION_ITEMS = 2;
+const LINKS_HEADING = "관련 링크:\n";
 
 export function normalizeDate(pubDate: string): string {
   if (!pubDate) {
@@ -48,9 +49,15 @@ export function buildDescription(item: RssItem, summary: AiSummary): string {
   }
   if (summary.links.length > 0 || item.link) {
     const uniqueLinks = deduplicateLinks(item.link, summary.links);
-    parts.push("관련 링크:\n" + uniqueLinks.map((link) => `- ${link}`).join("\n"));
+    parts.push(LINKS_HEADING + uniqueLinks.map((link) => `- ${link}`).join("\n"));
   }
   return parts.join("\n\n");
+}
+
+/** The description without the links that buildDescription puts last. */
+export function withoutLinks(description: string): string {
+  const linksStart = description.lastIndexOf(`${LINKS_HEADING}- `);
+  return linksStart < 0 ? description : description.slice(0, linksStart);
 }
 
 export function formatDateForDisplay(date: string): string {

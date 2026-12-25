@@ -59,10 +59,11 @@ describe('one item through the real modules', () => {
   let env: Env;
   let sent: Sent[];
   let image: () => Response;
-  let insert: (id: string) => Response;
+  let insert: (id: string, event: object) => Response;
   let lookup: (id: string) => Response;
   let ocr: () => Response;
   let extracted: Record<string, unknown>;
+  let answer: (name: string, prompt: string) => unknown;
 
   const item = (attachment?: RssItem['attachment']): RssItem => ({
     id: '70',
@@ -106,22 +107,19 @@ describe('one item through the real modules', () => {
       title: '세미나', description: '설명', startDate: '2026-04-20', endDate: '2026-04-20',
       startTime: '09:00', endTime: '10:00',
     };
+    answer = (name) => name === 'announcement_summary'
+      ? { summary: '요약', highlights: [], actionItems: [], links: [] }
+      : { events: [extracted] };
     vi.stubGlobal('fetch', async (input: string | URL, init: RequestInit = {}) => {
       const url = String(input);
       sent.push({ url, init });
       if (url === GATEWAY) {
-        switch (requestName(init)) {
-          case 'announcement_image_text':
-            return ocr();
-          case 'announcement_summary':
-            return completion({ summary: '요약', highlights: [], actionItems: [], links: [] });
-          default:
-            return completion({ events: [extracted] });
-        }
+        const name = requestName(init);
+        return name === 'announcement_image_text' ? ocr() : completion(answer(name, init.body as string));
       }
       if (url.startsWith(EVENTS_URL)) {
         return init.method === 'POST'
-          ? insert(JSON.parse(init.body as string).id)
+          ? insert(JSON.parse(init.body as string).id, JSON.parse(init.body as string))
           : lookup(url.split('/').at(-1)!);
       }
       if (url.startsWith('https://api.telegram.org/')) return Response.json({ ok: true });
@@ -444,16 +442,46 @@ describe('one item through the real modules', () => {
       expect(state.records.get('70')?.eventId).toBe('duplicate-skip');
     });
 
-    // The link every description ends with makes two short descriptions look alike.
     it.each([
-      ['skipped 20 days away', '2026-05-06', 0],
-      ['added 45 days away', '2026-05-31', 1],
-    ])('with another title and a similar description is %s', async (_label, day, created) => {
+      ['20 days away', '2026-05-06'],
+      ['45 days away', '2026-05-31'],
+    ])('with another title and a short summary is added, %s', async (_label, day) => {
       listEvent(day, '수학 특강', `강연\n\n관련 링크:\n- ${postUrl('60')}`);
       extracted = { ...extracted, title: '과학 특강', startDate: day, endDate: day };
 
-      expect(await run(env, [feed])).toMatchObject({ processed: 1, created, itemFailed: 0 });
+      expect(await run(env, [feed])).toMatchObject({ processed: 1, created: 1, itemFailed: 0 });
     });
+
+    it('with another title and the same summary is not added again', async () => {
+      listEvent('2026-05-06', '수학 특강', `요약\n\n관련 링크:\n- ${postUrl('60')}`);
+      extracted = { ...extracted, title: '봄 강연회', startDate: '2026-05-06', endDate: '2026-05-06' };
+
+      expect(await run(env, [feed])).toMatchObject({ processed: 1, created: 0, itemFailed: 0 });
+    });
+  });
+
+  it.each([
+    ['short summaries', '2026-05-06', ['과학 특강', '수학 특강']],
+    ['the same summary 45 days away', '2026-05-31', ['특별 강연', '특별 강연']],
+  ])('adds two events at the same time from two posts in one run, with %s', async (_label, day, summaries) => {
+    await useServiceAccount();
+    lookup = () => Response.json({ items: [] });
+    insert = (_id, event) => Response.json(event);
+    const posts = [['71', '과학 특강'], ['70', '수학 특강']];
+    image = () => new Response(`<rss><channel>${posts.map(([id, title]) => `<item>
+      <title>${title}</title>
+      <link><![CDATA[https://www.knue.ac.kr/www/selectBbsNttView.do?key=809&bbsNo=28&nttNo=${id}]]></link>
+      <pubDate>2026-04-16</pubDate>
+      <description>본문</description>
+    </item>`).join('')}</channel></rss>`);
+    answer = (name, prompt) => {
+      const index = prompt.includes('과학') ? 0 : 1;
+      return name === 'announcement_summary'
+        ? { summary: summaries[index], highlights: [], actionItems: [], links: [] }
+        : { events: [{ ...extracted, title: posts[index][1], startDate: day, endDate: day }] };
+    };
+
+    expect(await run(env, [feed])).toMatchObject({ processed: 2, created: 2, itemFailed: 0 });
   });
 
   it('requests the feed as the harvester and reports a failed one', async () => {

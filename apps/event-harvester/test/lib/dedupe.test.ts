@@ -244,6 +244,24 @@ describe("isDuplicate", () => {
   });
 });
 
+describe("isDuplicate - related links", () => {
+  const links = "관련 링크:\n- https://www.knue.ac.kr/www/selectBbsNttView.do?key=809&bbsNo=28&nttNo=";
+  const matches = (listed: string | undefined, description: string) => isDuplicate(
+    [{ id: "1", summary: "수학 특강", description: listed, start: { date: "2025-10-02" } }],
+    { title: "봄 강연회", description, startDate: "2025-10-02", endDate: "2025-10-02" },
+    { threshold: 0.85 },
+  );
+
+  it.each([
+    ["different summaries", `수학 특강\n\n${links}84558`, `과학 특강\n\n${links}84559`, false],
+    ["the same summary", `수학 특강\n\n${links}84558`, `수학 특강\n\n${links}84559`, true],
+    ["only links and no listed description", undefined, `\n\n${links}84559`, false],
+    ["a highlight about links", `안내\n\n- 관련 링크: 수학과\n\n${links}84558`, `안내\n\n- 관련 링크: 도서관 누리집\n\n${links}84559`, false],
+  ])("compares descriptions with %s", async (_label, listed, description, expected) => {
+    expect(await matches(listed, description)).toBe(expected);
+  });
+});
+
 describe("isDuplicate - Time-based scenarios", () => {
   it("does not match same-day events with non-overlapping times", async () => {
     const existingEvents = [
