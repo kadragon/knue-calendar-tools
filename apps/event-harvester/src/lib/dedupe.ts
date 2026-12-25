@@ -109,12 +109,14 @@ export function getInputTimeRange(
 /**
  * Check if two time ranges overlap
  * Two ranges overlap if: range1.start < range2.end AND range2.start < range1.end
+ * Ranges with the same start also overlap, so an event that ends when it starts matches its copy
  */
 export function timeRangesOverlap(
   range1: { start: Date; end: Date },
   range2: { start: Date; end: Date },
 ): boolean {
-  return range1.start < range2.end && range2.start < range1.end;
+  return range1.start.getTime() === range2.start.getTime() ||
+    (range1.start < range2.end && range2.start < range1.end);
 }
 
 export async function computeHash(input: {
