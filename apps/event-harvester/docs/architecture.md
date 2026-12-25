@@ -30,6 +30,8 @@ the same snapshot as an idempotent retry.
    plan before the first Google Calendar insert. When a split event ends earlier in
    the day than it starts, its start part marks only the start time and its end part
    only the end time. Saved plans get the same correction when they are resumed.
+   An event with only an end time starts at that time on a single day and at
+   midnight on two or three days. When it is split, only its end part is timed.
 4. Submit stable IDs derived from the feed, post, and persisted event order.
    Reconcile a duplicate-ID response with the exact event and its private source
    metadata. Persist confirmed results after each insert.

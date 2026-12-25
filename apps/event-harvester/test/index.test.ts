@@ -393,6 +393,22 @@ describe('index.ts Core Functions', () => {
       ]);
     });
 
+    it('marks only the end part when only the end time is known', () => {
+      const [start, end] = splitLongEvent({
+        ...baseEvent,
+        startDate: '2026-04-20',
+        endDate: '2026-04-24',
+        endTime: '17:00',
+      });
+
+      expect(start).toMatchObject({ startDate: '2026-04-20', endDate: '2026-04-20' });
+      expect(start.startTime).toBeUndefined();
+      expect(start.endTime).toBeUndefined();
+      expect(end).toMatchObject({
+        startDate: '2026-04-24', endDate: '2026-04-24', startTime: '17:00', endTime: '17:00',
+      });
+    });
+
     it('should handle events without times', () => {
       const event: CalendarEventInput = {
         ...baseEvent,
