@@ -1,6 +1,6 @@
 import { Buffer } from "node:buffer";
 import type { RssItem } from "../types.js";
-import { getFileType } from "./utils.js";
+import { isImageFile } from "./utils.js";
 
 /** An image in a format the AI Gateway model reads. */
 export interface AnnouncementImage {
@@ -42,7 +42,7 @@ function detectImageType(bytes: Buffer): AnnouncementImage["mimeType"] | undefin
 export async function fetchAttachmentImage(
   attachment: RssItem["attachment"],
 ): Promise<AnnouncementImage | null> {
-  if (!attachment?.url || getFileType(attachment.filename) !== "image") return null;
+  if (!attachment?.url || !isImageFile(attachment.filename)) return null;
   if (!URL.canParse(attachment.url)) return null;
   const source = new URL(attachment.url);
   if (source.protocol !== "https:" || !IMAGE_HOSTS.includes(source.hostname)) return null;

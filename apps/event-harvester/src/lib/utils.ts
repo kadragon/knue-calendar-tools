@@ -55,12 +55,8 @@ export function deduplicateLinks(
  * @returns 이미지 파일 여부
  */
 export function isImageFile(filename: string | undefined): boolean {
-  if (!filename) return false;
-
-  const imageExtensions = ['.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp'];
-  const lowerName = filename.toLowerCase();
-
-  return imageExtensions.some((ext) => lowerName.endsWith(ext));
+  const ext = filename?.split(".").pop()?.toLowerCase() ?? "";
+  return ["jpg", "jpeg", "png", "gif", "bmp", "webp"].includes(ext);
 }
 
 /**
@@ -129,16 +125,4 @@ export function buildAttachmentFromFile(item: RssItem): GoogleCalendarAttachment
     mimeType: getMimeType(item.attachment.filename),
     title: item.attachment.filename || 'attachment',
   };
-}
-
-export type FileType = "image" | "pdf" | "hwp" | "doc" | "other";
-
-export function getFileType(filename: string | undefined): FileType {
-  if (!filename) return "other";
-  const ext = filename.split(".").pop()?.toLowerCase() ?? "";
-  if (["jpg", "jpeg", "png", "gif", "bmp", "webp"].includes(ext)) return "image";
-  if (ext === "pdf") return "pdf";
-  if (["hwp", "hwpx"].includes(ext)) return "hwp";
-  if (["doc", "docx"].includes(ext)) return "doc";
-  return "other";
 }
