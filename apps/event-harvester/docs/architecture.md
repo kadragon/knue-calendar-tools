@@ -27,7 +27,9 @@ the same snapshot as an idempotent retry.
    through AI Gateway for extraction when present. A temporary image or OCR failure leaves the post retryable. Request a structured event list
    and summarize the announcement.
 3. Check historical similarity, split long events, and save the complete write
-   plan before the first Google Calendar insert.
+   plan before the first Google Calendar insert. When a split event ends earlier in
+   the day than it starts, its start part marks only the start time and its end part
+   only the end time. Saved plans get the same correction when they are resumed.
 4. Submit stable IDs derived from the feed, post, and persisted event order.
    Reconcile a duplicate-ID response with the exact event and its private source
    metadata. Persist confirmed results after each insert.

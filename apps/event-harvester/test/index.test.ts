@@ -378,6 +378,21 @@ describe('index.ts Core Functions', () => {
       expect(result[1].endTime).toBe('18:00');
     });
 
+    it('marks the start and the end when the end time is before the start time', () => {
+      const result = splitLongEvent({
+        ...baseEvent,
+        startDate: '2026-04-20',
+        endDate: '2026-04-24',
+        startTime: '14:00',
+        endTime: '12:00',
+      });
+
+      expect(result).toMatchObject([
+        { startDate: '2026-04-20', endDate: '2026-04-20', startTime: '14:00', endTime: '14:00' },
+        { startDate: '2026-04-24', endDate: '2026-04-24', startTime: '12:00', endTime: '12:00' },
+      ]);
+    });
+
     it('should handle events without times', () => {
       const event: CalendarEventInput = {
         ...baseEvent,

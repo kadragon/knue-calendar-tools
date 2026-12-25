@@ -27,7 +27,7 @@ import {
   type StateEnv,
 } from "./lib/state.js";
 import { isCovered, WatermarkTracker } from "./lib/watermark.js";
-import { isWithinLastWeek, buildDescription, splitLongEvent } from "./lib/transforms.js";
+import { isWithinLastWeek, buildDescription, splitLongEvent, withValidPartTimes } from "./lib/transforms.js";
 import type {
   CalendarEventInput,
   FeedSource,
@@ -216,7 +216,7 @@ async function executeItemPlan(
     const event = plan.events[index];
     const eventId = await stableEventId(feedId, itemId, index);
     createdEvents.push(await createEvent(env, accessToken, {
-      eventId, input: event.input, meta: event.meta, attachment: plan.attachment,
+      eventId, input: withValidPartTimes(event.input), meta: event.meta, attachment: plan.attachment,
     }));
     await putPendingPlan(env, feedId, itemId, plan);
   }

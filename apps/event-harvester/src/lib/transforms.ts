@@ -69,6 +69,18 @@ export function calculateDaysDuration(startDate: string, endDate: string): numbe
   return diffDays + 1;
 }
 
+/**
+ * A part of a split event gets both times of the whole event. When the end time is the earlier
+ * one, the start part keeps only the start time and the end part only the end time. Plans saved
+ * before this rule hold such parts, so the part is recognized by the title suffix from the split.
+ */
+export function withValidPartTimes(part: CalendarEventInput): CalendarEventInput {
+  const { startDate, endDate, startTime, endTime, title } = part;
+  if (startDate !== endDate || !startTime || !endTime || endTime >= startTime) return part;
+  const time = title.endsWith("~)") ? endTime : startTime;
+  return { ...part, startTime: time, endTime: time };
+}
+
 export function splitLongEvent(eventInput: CalendarEventInput): CalendarEventInput[] {
   const duration = calculateDaysDuration(eventInput.startDate, eventInput.endDate);
   if (duration <= 3) return [eventInput];
@@ -92,5 +104,5 @@ export function splitLongEvent(eventInput: CalendarEventInput): CalendarEventInp
     endTime: eventInput.endTime,
   };
 
-  return [startEvent, endEvent];
+  return [startEvent, endEvent].map(withValidPartTimes);
 }

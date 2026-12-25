@@ -203,6 +203,31 @@ describe('one item through the real modules', () => {
       });
     });
 
+    it('resumes a saved split plan whose parts end before they start', async () => {
+      const part = (title: string, date: string) => ({
+        input: { title, description: '설명', startDate: date, endDate: date, startTime: '14:00', endTime: '12:00' },
+        hash: title,
+        meta: { eventId: '', nttNo: '70', processedAt: NOW.toISOString(), hash: title, feedId: FEED_ID },
+      });
+      state.plans.set('70', {
+        events: [part('연수 (~04-24)', '2026-04-20'), part('연수 (04-20~)', '2026-04-24')],
+        rssUrl: 'https://www.knue.ac.kr/notice?nttNo=70',
+      });
+
+      await process(item());
+
+      const times = sentTo(EVENTS_URL).map(({ init }) => {
+        const { start, end } = JSON.parse(init.body as string);
+        return [start.dateTime, end.dateTime];
+      });
+      expect(times).toEqual([
+        ['2026-04-20T14:00:00+09:00', '2026-04-20T14:00:00+09:00'],
+        ['2026-04-24T12:00:00+09:00', '2026-04-24T12:00:00+09:00'],
+      ]);
+      expect(state.records.has('70')).toBe(true);
+      expect(state.plans.has('70')).toBe(false);
+    });
+
     it('recovers its own event after a conflict', async () => {
       insert = () => new Response(null, { status: 409 });
       lookup = (id) => Response.json({

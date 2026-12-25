@@ -297,6 +297,58 @@ describe("isDuplicate - Time-based scenarios", () => {
     expect(result).toBe(true);
   });
 
+  it("matches an equal event that ends when it starts", async () => {
+    const existingEvents = [
+      {
+        id: "1",
+        summary: "연수 (~04-24)",
+        description: "교원 연수",
+        start: { dateTime: "2026-04-20T14:00:00+09:00" },
+        end: { dateTime: "2026-04-20T14:00:00+09:00" },
+      },
+    ];
+
+    const candidate = {
+      title: "연수 (~04-24)",
+      description: "교원 연수",
+      startDate: "2026-04-20",
+      endDate: "2026-04-20",
+      startTime: "14:00",
+      endTime: "14:00",
+    };
+
+    const result = await isDuplicate(existingEvents as any, candidate, {
+      threshold: 0.85,
+    });
+    expect(result).toBe(true);
+  });
+
+  it("does not match an event with a duration that starts with an event without one", async () => {
+    const existingEvents = [
+      {
+        id: "1",
+        summary: "교원 연수",
+        description: "오전 안내",
+        start: { dateTime: "2026-04-20T14:00:00+09:00" },
+        end: { dateTime: "2026-04-20T14:00:00+09:00" },
+      },
+    ];
+
+    const candidate = {
+      title: "교원 연수",
+      description: "다른 연수",
+      startDate: "2026-04-20",
+      endDate: "2026-04-20",
+      startTime: "14:00",
+      endTime: "16:00",
+    };
+
+    const result = await isDuplicate(existingEvents as any, candidate, {
+      threshold: 0.85,
+    });
+    expect(result).toBe(false);
+  });
+
   it("does not match timed event with all-day event", async () => {
     const existingEvents = [
       {
