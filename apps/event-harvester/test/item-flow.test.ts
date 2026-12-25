@@ -460,7 +460,10 @@ describe('one item through the real modules', () => {
     });
   });
 
-  it('adds two different events at the same time from two posts in one run', async () => {
+  it.each([
+    ['short summaries', '2026-05-06', ['과학 특강', '수학 특강']],
+    ['the same summary 45 days away', '2026-05-31', ['특별 강연', '특별 강연']],
+  ])('adds two events at the same time from two posts in one run, with %s', async (_label, day, summaries) => {
     await useServiceAccount();
     lookup = () => Response.json({ items: [] });
     insert = (_id, event) => Response.json(event);
@@ -472,10 +475,10 @@ describe('one item through the real modules', () => {
       <description>본문</description>
     </item>`).join('')}</channel></rss>`);
     answer = (name, prompt) => {
-      const title = prompt.includes('과학') ? '과학 특강' : '수학 특강';
+      const index = prompt.includes('과학') ? 0 : 1;
       return name === 'announcement_summary'
-        ? { summary: title, highlights: [], actionItems: [], links: [] }
-        : { events: [{ ...extracted, title }] };
+        ? { summary: summaries[index], highlights: [], actionItems: [], links: [] }
+        : { events: [{ ...extracted, title: posts[index][1], startDate: day, endDate: day }] };
     };
 
     expect(await run(env, [feed])).toMatchObject({ processed: 2, created: 2, itemFailed: 0 });

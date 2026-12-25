@@ -233,7 +233,9 @@ async function executeItemPlan(
   });
 
   for (const [index, event] of createdEvents.entries()) {
-    if (!existingEvents.some((known) => known.id === event.id)) existingEvents.push(event);
+    if (!existingEvents.some((known) => known.id === event.id)) {
+      existingEvents.push(matchDistantEventByTitle(event, new Date()));
+    }
     if (Date.now() >= deadline) continue;
     await sendNotification({
       eventTitle: plan.events[index].input.title,
