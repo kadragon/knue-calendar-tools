@@ -103,10 +103,7 @@ async function enrichItem(
   ]);
 
   const description = buildDescription(item, summary);
-  const eventInputs = rawInputs.map((raw) => {
-    const withEndTime = raw.startTime && !raw.endTime ? { ...raw, endTime: raw.startTime } : raw;
-    return { ...withEndTime, description };
-  });
+  const eventInputs = rawInputs.map((raw) => ({ ...raw, description }));
 
   return { eventInputs };
 }

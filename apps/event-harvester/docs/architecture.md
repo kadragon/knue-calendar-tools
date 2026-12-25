@@ -32,6 +32,8 @@ the same snapshot as an idempotent retry.
    only the end time. Saved plans get the same correction when they are resumed.
    An event with only an end time starts at that time on a single day and at
    midnight on two or three days. When it is split, only its end part is timed.
+   An event with only a start time ends at that time on its last day. When it is
+   split, only its start part is timed.
 4. Submit stable IDs derived from the feed, post, and persisted event order.
    Reconcile a duplicate-ID response with the exact event and its private source
    metadata. Persist confirmed results after each insert.
