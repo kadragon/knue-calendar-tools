@@ -15,7 +15,8 @@ vi.mock('../src/lib/ai.js', async (importOriginal) => ({
   extractTextFromImage: vi.fn(),
 }));
 
-vi.mock('../src/lib/calendar.js', () => ({
+vi.mock('../src/lib/calendar.js', async (importOriginal) => ({
+  eventUrl: (await importOriginal<typeof import('../src/lib/calendar.js')>()).eventUrl,
   obtainAccessToken: vi.fn(),
   listEvents: vi.fn(),
   createEvent: vi.fn(),
@@ -129,7 +130,7 @@ describe('Integration Tests', () => {
     const remoteIds = new Set<string>();
     let attempts = 0;
     vi.mocked(createEvent).mockImplementation(async (...args) => {
-      const stableId = args[6]!;
+      const stableId = args[2].eventId;
       if (++attempts === 2) throw new Error('calendar timeout');
       const recovered = remoteIds.has(stableId);
       remoteIds.add(stableId);
@@ -203,21 +204,21 @@ describe('Integration Tests', () => {
       summary: '요약', highlights: [], actionItems: [], links: [],
     });
     vi.mocked(generateEventInfos).mockResolvedValue([input]);
-    vi.mocked(createEvent).mockImplementation(async (_env, _token, _input, meta, _extras, _attachments, id) => {
+    vi.mocked(createEvent).mockImplementation(async (_env, _token, { eventId, meta }) => {
       if (meta.nttNo !== '200') throw new Error('calendar refused pending item');
-      return { id: id! };
+      return { id: eventId };
     });
     vi.mocked(fetch).mockImplementation(async () => new Response('<rss/>'));
 
     const first = await run(mockEnv, [NOTICE_FEED]);
     expect(first.created).toBe(1);
-    expect(vi.mocked(createEvent).mock.calls.map((call) => call[3].nttNo))
+    expect(vi.mocked(createEvent).mock.calls.map((call) => call[2].meta.nttNo))
       .toEqual(['101', '102', '103', '104', '105', '200']);
     expect(vi.mocked(updateMaxProcessedId)).toHaveBeenCalledWith(mockEnv, NOTICE_FEED.id, '100');
 
     vi.mocked(createEvent).mockClear();
     await run(mockEnv, [NOTICE_FEED]);
-    expect(vi.mocked(createEvent).mock.calls[0][3].nttNo).toBe('106');
+    expect(vi.mocked(createEvent).mock.calls[0][2].meta.nttNo).toBe('106');
   });
 
   describe('run()', () => {
@@ -258,7 +259,7 @@ describe('Integration Tests', () => {
           { title: '행사', description: '', startDate: '2026-04-20', endDate: '2026-04-20' },
         ]);
         (createEvent as ReturnType<typeof vi.fn>).mockImplementation(async (...args: unknown[]) => ({
-          id: String(args[6]), htmlLink: 'https://calendar.example/evt',
+          id: (args[2] as { eventId: string }).eventId, htmlLink: 'https://calendar.example/evt',
         }));
       };
 
@@ -559,7 +560,7 @@ describe('Integration Tests', () => {
       it('makes no AI or calendar call for the items after the lease is lost', async () => {
         const event = { title: '행사', description: '', startDate: today, endDate: today };
         vi.mocked(generateEventInfos).mockResolvedValue([event]);
-        vi.mocked(createEvent).mockImplementation(async (...args) => ({ id: args[6]! }));
+        vi.mocked(createEvent).mockImplementation(async (...args) => ({ id: args[2].eventId }));
         let leaseLost = false;
         const fenced = <T>(value: T) => async () => {
           if (leaseLost) throw new Error('Harvester lease is no longer valid');
@@ -739,7 +740,7 @@ describe('Integration Tests', () => {
       expect(generateSummary).toHaveBeenCalledTimes(2);
       expect(createEvent).toHaveBeenCalledTimes(1);
       const createdArgs = (createEvent as ReturnType<typeof vi.fn>).mock.calls[0];
-      expect(createdArgs[3]).toEqual(expect.objectContaining({ nttNo: '102' }));
+      expect(createdArgs[2].meta).toEqual(expect.objectContaining({ nttNo: '102' }));
       expect(stats.created).toBe(1);
 
       vi.useRealTimers();

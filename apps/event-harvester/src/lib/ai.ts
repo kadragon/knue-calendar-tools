@@ -1,5 +1,6 @@
-import type { AiSummary, PreviewContent, CalendarEventInput, RssItem } from "../types.js";
+import type { AiSummary, CalendarEventInput, RssItem } from "../types.js";
 import { htmlToText } from "./html.js";
+import type { AnnouncementImage } from "./knue.js";
 
 export interface AiEnv {
   AI_GATEWAY_URL: string;
@@ -19,7 +20,6 @@ type TextPart = { type: "text"; text: string };
 type ChatMessage = { role: "system" | "user"; content: string | Array<TextPart | ImagePart> };
 
 const AI_TIMEOUT_MS = 30_000;
-const SUPPORTED_IMAGES = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
 
 const JSON_FALLBACK: AiSummary = {
   summary: "요약 정보를 생성하지 못했습니다.",
@@ -90,12 +90,8 @@ async function parseJson(content: string | undefined): Promise<AiSummary> {
 
 export async function extractTextFromImage(
   env: AiEnv,
-  preview: PreviewContent,
-): Promise<string | undefined> {
-  if (preview.sourceType !== "image" || !preview.imageBase64) return undefined;
-  const imageType = preview.contentType?.split(";")[0].trim().toLowerCase() ?? "image/jpeg";
-  if (!SUPPORTED_IMAGES.has(imageType)) return undefined;
-
+  image: AnnouncementImage,
+): Promise<string> {
   const schema = {
     type: "object",
     properties: {
@@ -116,7 +112,7 @@ export async function extractTextFromImage(
         role: "user",
         content: [
           { type: "text", text: "이미지에서 보이는 텍스트를 원문 그대로 추출해서 JSON 으로 반환해 주세요." },
-          { type: "image_url", image_url: { url: `data:${imageType};base64,${preview.imageBase64}` } },
+          { type: "image_url", image_url: { url: `data:${image.mimeType};base64,${image.base64}` } },
         ],
       },
     ],

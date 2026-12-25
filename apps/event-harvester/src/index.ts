@@ -3,11 +3,13 @@ import {
   obtainAccessToken,
   listEvents,
   createEvent,
+  eventUrl,
   type CalendarEnv,
   type GoogleCalendarEvent,
 } from "./lib/calendar.js";
 import { isDuplicate, computeHash } from "./lib/dedupe.js";
 import { sendNotification } from "./lib/telegram.js";
+import { fetchAttachmentImage, fetchRssFeed } from "./lib/knue.js";
 import { parseRss } from "./lib/rss.js";
 import { addStats, EMPTY_STATS, formatHarvestSummary, type HarvestStats } from "./lib/summary.js";
 import {
@@ -32,9 +34,8 @@ import type {
   GoogleCalendarAttachment,
   ProcessedRecord,
   RssItem,
-  PreviewContent,
 } from "./types.js";
-import { buildAttachmentFromFile, getFileType } from "./lib/utils.js";
+import { buildAttachmentFromFile } from "./lib/utils.js";
 import { Buffer } from "node:buffer";
 
 export interface Env extends StateEnv, CalendarEnv, AiEnv {
@@ -56,8 +57,6 @@ const MAX_CONSECUTIVE_ITEM_FAILURES = 3;
 const MAX_HARVEST_MS = 8 * 60_000;
 const MAX_ITEMS_PER_RUN = 20;
 const MAX_PENDING_RETRIES_PER_FEED = 5;
-const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
-const KNUE_USER_AGENT = "knue-event-harvester/1.0";
 
 interface HarvestBudget {
   remaining: number;
@@ -70,80 +69,6 @@ function claimAttempt(budget: HarvestBudget): boolean {
   return true;
 }
 
-function buildCalendarEventUrl(eventId: string, calendarId: string): string {
-  const eidRaw = `${eventId} ${calendarId}`;
-  const eidEncoded = btoa(eidRaw)
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=/g, '');
-  return `https://calendar.google.com/calendar/u/0/r/event?eid=${eidEncoded}`;
-}
-
-async function fetchRssFeed(url: string): Promise<string> {
-  const response = await fetch(url, {
-    headers: { "User-Agent": KNUE_USER_AGENT },
-    signal: AbortSignal.timeout(15_000),
-  });
-  if (!response.ok) throw new Error(`RSS fetch failed: ${response.status}`);
-  return response.text();
-}
-
-function detectImageType(bytes: Buffer): string | undefined {
-  if (bytes.subarray(0, 8).toString("hex") === "89504e470d0a1a0a") return "image/png";
-  if (bytes.subarray(0, 3).toString("hex") === "ffd8ff") return "image/jpeg";
-  const header = bytes.toString("ascii", 0, 6);
-  if (header === "GIF87a" || header === "GIF89a") return "image/gif";
-  if (bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP") {
-    return "image/webp";
-  }
-  return undefined;
-}
-
-async function fetchImageAsBase64(url: string): Promise<PreviewContent | null> {
-  if (!URL.canParse(url)) return null;
-  const source = new URL(url);
-  if (source.protocol !== "https:" || !["www.knue.ac.kr", "knue.ac.kr"].includes(source.hostname)) {
-    return null;
-  }
-  const response = await fetch(source, {
-    headers: { "User-Agent": KNUE_USER_AGENT },
-    redirect: "manual",
-    signal: AbortSignal.timeout(15_000),
-  });
-  if (!response.ok) {
-    await response.body?.cancel();
-    if (response.status === 429 || response.status >= 500) {
-      throw new Error(`Announcement image temporarily unavailable (${response.status})`);
-    }
-    return null;
-  }
-  const contentLength = Number(response.headers.get("content-length") ?? 0);
-  if (contentLength > MAX_IMAGE_BYTES || !response.body) {
-    await response.body?.cancel();
-    return null;
-  }
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let length = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      length += value.length;
-      if (length > MAX_IMAGE_BYTES) {
-        await reader.cancel();
-        return null;
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  const bytes = Buffer.concat(chunks, length);
-  const contentType = detectImageType(bytes);
-  return contentType ? { sourceType: "image", imageBase64: bytes.toString("base64"), contentType } : null;
-}
-
 // Stage 1: Enrich item with OCR + AI outputs.
 // I/O: image fetch and AI Gateway calls.
 async function enrichItem(
@@ -151,17 +76,15 @@ async function enrichItem(
   item: RssItem,
 ): Promise<{ eventInputs: CalendarEventInput[] }> {
   let previewText: string | undefined;
-  if (item.attachment?.url && getFileType(item.attachment.filename) === "image") {
-    const imageContent = await fetchImageAsBase64(item.attachment.url);
-    if (imageContent) {
-      try {
-        previewText = await extractTextFromImage(env, imageContent);
-      } catch {
-        throw new Error("Announcement image extraction failed; retry the post");
-      }
-      if (previewText) {
-        console.log(`OCR extracted ${previewText.length} chars from image for item ${item.id}`);
-      }
+  const image = await fetchAttachmentImage(item.attachment);
+  if (image) {
+    try {
+      previewText = await extractTextFromImage(env, image);
+    } catch {
+      throw new Error("Announcement image extraction failed; retry the post");
+    }
+    if (previewText) {
+      console.log(`OCR extracted ${previewText.length} chars from image for item ${item.id}`);
     }
   }
 
@@ -292,12 +215,9 @@ async function executeItemPlan(
     if (Date.now() >= deadline) throw new Error("Harvest time budget exhausted");
     const event = plan.events[index];
     const eventId = await stableEventId(feedId, itemId, index);
-    createdEvents.push(await createEvent(
-      env, accessToken, event.input, event.meta,
-      { summaryHash: event.hash, feedId },
-      plan.attachment ? [plan.attachment] : undefined,
-      eventId,
-    ));
+    createdEvents.push(await createEvent(env, accessToken, {
+      eventId, input: event.input, meta: event.meta, attachment: plan.attachment,
+    }));
     await putPendingPlan(env, feedId, itemId, plan);
   }
 
@@ -314,11 +234,10 @@ async function executeItemPlan(
   for (const [index, event] of createdEvents.entries()) {
     if (!existingEvents.some((known) => known.id === event.id)) existingEvents.push(event);
     if (Date.now() >= deadline) continue;
-    const eventUrl = event.htmlLink ?? buildCalendarEventUrl(event.id, env.GOOGLE_CALENDAR_ID);
     await sendNotification({
       eventTitle: plan.events[index].input.title,
       rssUrl: plan.rssUrl,
-      eventUrl,
+      eventUrl: eventUrl(env, event),
     }, env);
   }
   return createdEvents;

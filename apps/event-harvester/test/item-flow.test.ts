@@ -1,0 +1,347 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { processNewItem, run, type Env } from '../src/index.js';
+import type { StateStore } from '../src/lib/state.js';
+import type { ProcessedRecord, RssItem } from '../src/types.js';
+
+// One item through the real modules, observed only at the outbound requests and the state store.
+
+const FEED_ID = 'bbs28';
+const GATEWAY = 'https://gateway.ai.cloudflare.com/v1/test/knue/openai/chat/completions';
+const EVENTS_URL = 'https://www.googleapis.com/calendar/v3/calendars/test%40calendar/events';
+const IMAGE_URL = 'https://www.knue.ac.kr/poster';
+const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+const NOW = new Date('2026-04-16T03:00:00Z');
+
+const PNG = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const ascii = (text: string) => [...text].map((char) => char.charCodeAt(0));
+
+function paddedPng(length: number): Uint8Array<ArrayBuffer> {
+  const bytes = new Uint8Array(length);
+  bytes.set(PNG);
+  return bytes;
+}
+
+function streamed(bytes: Uint8Array): Response {
+  return new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(bytes.slice(0, 1024));
+      controller.enqueue(bytes.slice(1024));
+      controller.close();
+    },
+  }));
+}
+
+function memoryState() {
+  const records = new Map<string, ProcessedRecord>();
+  const plans = new Map<string, unknown>();
+  const store: StateStore = {
+    getProcessedRecord: async (_feed, id) => records.get(id) ?? null,
+    getMaxProcessedId: async () => 0,
+    updateMaxProcessedId: async () => {},
+    getItemFailureCount: async () => 0,
+    recordItemFailure: async () => 1,
+    clearItemFailureCount: async () => {},
+    getPendingPlan: async (_feed, id) => structuredClone(plans.get(id)) ?? null,
+    listPendingPlans: async () => [...plans].map(([nttNo, plan]) => ({ nttNo, plan })),
+    putPendingPlan: async (_feed, id, plan) => { plans.set(id, structuredClone(plan)); },
+    completeItem: async (_feed, id, record) => { records.set(id, record); plans.delete(id); },
+  };
+  return { store, records, plans };
+}
+
+interface Sent {
+  url: string;
+  init: RequestInit;
+}
+
+describe('one item through the real modules', () => {
+  let state: ReturnType<typeof memoryState>;
+  let env: Env;
+  let sent: Sent[];
+  let image: () => Response;
+  let insert: (id: string) => Response;
+  let lookup: (id: string) => Response;
+  let ocr: () => Response;
+
+  const item = (attachment?: RssItem['attachment']): RssItem => ({
+    id: '70',
+    title: '행사',
+    link: 'https://www.knue.ac.kr/notice?nttNo=70',
+    pubDate: '2026-04-16',
+    descriptionHtml: '<p>본문</p>',
+    attachment,
+  });
+  const completion = (content: unknown) => Response.json({
+    choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(content) } }],
+  });
+  const requestName = (init: RequestInit) =>
+    JSON.parse(init.body as string).response_format.json_schema.name as string;
+  const sentTo = (prefix: string) => sent.filter(({ url }) => url.startsWith(prefix));
+  const gatewayCall = (name: string) =>
+    sentTo(GATEWAY).find(({ init }) => requestName(init) === name);
+  const process = (post: RssItem) => processNewItem(env, FEED_ID, post, 'token', [], 0.85);
+
+  beforeEach(() => {
+    vi.useFakeTimers({ now: NOW, toFake: ['Date'] });
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    state = memoryState();
+    env = {
+      state: state.store,
+      AI_GATEWAY_URL: GATEWAY,
+      AI_GATEWAY_TOKEN: 'gateway-token',
+      OPENAI_MODEL: 'model',
+      GOOGLE_CALENDAR_ID: 'test@calendar',
+      GOOGLE_SERVICE_ACCOUNT_JSON: '{}',
+      TELEGRAM_BOT_TOKEN: 'bot',
+      TELEGRAM_USER_ID: 'chat',
+    };
+    sent = [];
+    image = () => new Response(new Uint8Array(PNG));
+    insert = (id) => Response.json({ id });
+    lookup = () => new Response(null, { status: 500 });
+    ocr = () => completion({ extractedText: '포스터 글자' });
+    vi.stubGlobal('fetch', async (input: string | URL, init: RequestInit = {}) => {
+      const url = String(input);
+      sent.push({ url, init });
+      if (url === GATEWAY) {
+        switch (requestName(init)) {
+          case 'announcement_image_text':
+            return ocr();
+          case 'announcement_summary':
+            return completion({ summary: '요약', highlights: [], actionItems: [], links: [] });
+          default:
+            return completion({
+              events: [{
+                title: '세미나', description: '설명', startDate: '2026-04-20', endDate: '2026-04-20',
+                startTime: '09:00', endTime: '10:00',
+              }],
+            });
+        }
+      }
+      if (url.startsWith(EVENTS_URL)) {
+        return init.method === 'POST'
+          ? insert(JSON.parse(init.body as string).id)
+          : lookup(url.split('/').at(-1)!);
+      }
+      if (url.startsWith('https://api.telegram.org/')) return Response.json({ ok: true });
+      if (url.startsWith('https://oauth2.googleapis.com/')) return Response.json({ access_token: 'token' });
+      return image();
+    });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  describe('calendar insert', () => {
+    it('sends the whole event with its source properties and attachment', async () => {
+      await process(item({ filename: 'plan.pdf', url: 'https://www.knue.ac.kr/plan' }));
+
+      const [{ url, init }] = sentTo(EVENTS_URL);
+      expect(url).toBe(`${EVENTS_URL}?supportsAttachments=true`);
+      expect(init.headers).toEqual({ Authorization: 'Bearer token', 'Content-Type': 'application/json' });
+      const id = expect.stringMatching(/^[0-9a-f]{64}$/);
+      const hash = state.records.get('70')!.hash;
+      const body = JSON.parse(init.body as string);
+      expect(body).toEqual({
+        id,
+        summary: '세미나',
+        description: '요약\n\n관련 링크:\n- https://www.knue.ac.kr/notice?nttNo=70',
+        start: { dateTime: '2026-04-20T09:00:00+09:00' },
+        end: { dateTime: '2026-04-20T10:00:00+09:00' },
+        extendedProperties: {
+          private: { nttNo: '70', hash, summaryHash: hash, feedId: FEED_ID, knueHarvestId: id },
+        },
+        attachments: [
+          { fileUrl: 'https://www.knue.ac.kr/plan', mimeType: 'application/pdf', title: 'plan.pdf' },
+        ],
+      });
+      expect(body.extendedProperties.private.knueHarvestId).toBe(body.id);
+    });
+
+    it('sends no attachment field or parameter without an attachment', async () => {
+      await process(item());
+
+      const [{ url, init }] = sentTo(EVENTS_URL);
+      expect(url).toBe(EVENTS_URL);
+      expect(JSON.parse(init.body as string)).not.toHaveProperty('attachments');
+    });
+
+    it('keeps the stored plan and record shapes', async () => {
+      const saved: unknown[] = [];
+      const put = state.store.putPendingPlan;
+      state.store.putPendingPlan = async (feed, id, plan) => {
+        saved.push(structuredClone(plan));
+        await put(feed, id, plan);
+      };
+      await process(item({ filename: 'plan.pdf', url: 'https://www.knue.ac.kr/plan' }));
+
+      const { hash } = state.records.get('70')!;
+      const { id } = JSON.parse(sentTo(EVENTS_URL)[0].init.body as string);
+      const plan = {
+        events: [{
+          input: {
+            title: '세미나',
+            description: '요약\n\n관련 링크:\n- https://www.knue.ac.kr/notice?nttNo=70',
+            startDate: '2026-04-20', endDate: '2026-04-20', startTime: '09:00', endTime: '10:00',
+          },
+          hash,
+          meta: { eventId: '', nttNo: '70', processedAt: NOW.toISOString(), hash, feedId: FEED_ID },
+        }],
+        attachment: {
+          fileUrl: 'https://www.knue.ac.kr/plan', mimeType: 'application/pdf', title: 'plan.pdf',
+        },
+        rssUrl: 'https://www.knue.ac.kr/notice?nttNo=70',
+        lastAttemptedAt: NOW.getTime(),
+      };
+      expect(saved).toEqual([{ ...plan, confirmedEvents: [] }, { ...plan, confirmedEvents: [{ id }] }]);
+      expect(state.records.get('70')).toEqual({
+        eventId: id, nttNo: '70', processedAt: NOW.toISOString(), hash, feedId: FEED_ID,
+      });
+    });
+
+    it('recovers its own event after a conflict', async () => {
+      insert = () => new Response(null, { status: 409 });
+      lookup = (id) => Response.json({
+        id, extendedProperties: { private: { knueHarvestId: id, nttNo: '70', feedId: FEED_ID } },
+      });
+
+      const [event] = await process(item({ filename: 'plan.pdf', url: 'https://www.knue.ac.kr/plan' }));
+
+      expect(event.recovered).toBe(true);
+      expect(sentTo(EVENTS_URL)[1].url).toBe(`${EVENTS_URL}/${event.id}`);
+    });
+
+    it.each([
+      ['the link Google returned', 'https://calendar.test/event', () => 'https://calendar.test/event'],
+      ['a link built from the event and calendar IDs', undefined, (id: string) =>
+        `https://calendar.google.com/calendar/u/0/r/event?eid=${
+          Buffer.from(`${id} test@calendar`).toString('base64url')}`],
+    ])('notifies with %s', async (_name, htmlLink, expected) => {
+      insert = (id) => Response.json({ id, htmlLink });
+
+      const [event] = await process(item());
+
+      const [{ init }] = sentTo('https://api.telegram.org/');
+      const text = (JSON.parse(init.body as string).text as string).replaceAll('\\', '');
+      expect(text).toContain(`캘린더 링크:*\n[바로가기](${expected(event.id)})`);
+    });
+  });
+
+  describe('announcement image', () => {
+    const poster = { filename: 'poster.png', url: IMAGE_URL };
+
+    it.each([
+      ['image/png', PNG],
+      ['image/jpeg', [0xff, 0xd8, 0xff, 0xe0]],
+      ['image/gif', ascii('GIF87a')],
+      ['image/gif', ascii('GIF89a')],
+      ['image/webp', ascii('RIFF0000WEBP')],
+    ])('reads %s by its content', async (mimeType, bytes) => {
+      image = () => new Response(new Uint8Array(bytes), { headers: { 'Content-Type': 'text/plain' } });
+
+      await process(item(poster));
+
+      const [{ init }] = sentTo(IMAGE_URL);
+      expect(init.headers).toEqual({ 'User-Agent': 'knue-event-harvester/1.0' });
+      expect(init.redirect).toBe('manual');
+      expect(init.signal).toBeInstanceOf(AbortSignal);
+      expect(gatewayCall('announcement_image_text')!.init.body).toContain(
+        `data:${mimeType};base64,${Buffer.from(bytes).toString('base64')}`,
+      );
+      expect(gatewayCall('announcement_events')!.init.body).toContain('포스터 글자');
+    });
+
+    it('accepts an image of exactly the size limit', async () => {
+      image = () => streamed(paddedPng(MAX_IMAGE_BYTES));
+      await process(item(poster));
+      expect(gatewayCall('announcement_image_text')).toBeDefined();
+    });
+
+    it.each<[string, () => Response]>([
+      ['is not found', () => new Response(null, { status: 404 })],
+      ['redirects', () => new Response(null, { status: 302, headers: { Location: 'https://example.com' } })],
+      ['declares a size over the limit', () => new Response(new Uint8Array(PNG), {
+        headers: { 'Content-Length': String(MAX_IMAGE_BYTES + 1) },
+      })],
+      ['streams more than the limit', () => streamed(paddedPng(MAX_IMAGE_BYTES + 1))],
+      ['has no body', () => new Response(null)],
+      ['has an unknown format', () => new Response('<svg/>')],
+    ])('continues without the image when it %s', async (_name, response) => {
+      image = response;
+
+      await process(item(poster));
+
+      expect(sentTo(IMAGE_URL)).toHaveLength(1);
+      expect(gatewayCall('announcement_image_text')).toBeUndefined();
+      expect(state.records.has('70')).toBe(true);
+    });
+
+    it.each([
+      ['a file that is not an image', { filename: 'plan.pdf', url: IMAGE_URL }],
+      ['a file without a name', { url: IMAGE_URL }],
+      ['a preview without a file URL', { filename: 'poster.png', preview: IMAGE_URL }],
+      ['another host', { filename: 'poster.png', url: 'https://example.com/poster' }],
+      ['plain HTTP', { filename: 'poster.png', url: 'http://www.knue.ac.kr/poster' }],
+      ['an invalid URL', { filename: 'poster.png', url: 'poster' }],
+    ])('does not request %s', async (_name, attachment) => {
+      const ownRequests = [GATEWAY, EVENTS_URL, 'https://api.telegram.org/'];
+
+      await process(item(attachment));
+
+      expect(sent.filter(({ url }) => !ownRequests.some((own) => url.startsWith(own)))).toEqual([]);
+      expect(state.records.has('70')).toBe(true);
+    });
+
+    it.each(['POSTER.JPG', 'poster.v2.webp', 'poster.bmp', 'png'])('requests a file named %s', async (filename) => {
+      await process(item({ filename, url: IMAGE_URL }));
+      expect(sentTo(IMAGE_URL)).toHaveLength(1);
+    });
+
+    it.each([429, 503])('leaves the post retryable on status %i', async (status) => {
+      image = () => new Response(null, { status });
+
+      await expect(process(item(poster)))
+        .rejects.toThrow(`Announcement image temporarily unavailable (${status})`);
+      expect(sentTo(GATEWAY)).toEqual([]);
+      expect(state.records.size).toBe(0);
+    });
+
+    it('leaves the post retryable when the text cannot be extracted', async () => {
+      ocr = () => new Response(null, { status: 503 });
+
+      await expect(process(item(poster)))
+        .rejects.toThrow('Announcement image extraction failed; retry the post');
+      expect(state.records.size).toBe(0);
+    });
+  });
+
+  it('requests the feed as the harvester and reports a failed one', async () => {
+    const { privateKey } = await crypto.subtle.generateKey(
+      { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
+      true, ['sign', 'verify'],
+    );
+    const der = Buffer.from(await crypto.subtle.exportKey('pkcs8', privateKey)).toString('base64');
+    env.GOOGLE_SERVICE_ACCOUNT_JSON = JSON.stringify({
+      client_email: 'test@example.test',
+      private_key: `-----BEGIN PRIVATE KEY-----\n${der}\n-----END PRIVATE KEY-----`,
+    });
+    lookup = () => Response.json({ items: [] });
+    image = () => new Response(null, { status: 503 });
+    const feed = { id: FEED_ID, url: 'https://www.knue.ac.kr/rssBbsNtt.do?bbsNo=28', label: '행사세미나' };
+
+    expect(await run(env, [feed])).toMatchObject({ rssFailed: 1, processed: 0 });
+
+    const [{ init }] = sentTo(feed.url);
+    expect(init.headers).toEqual({ 'User-Agent': 'knue-event-harvester/1.0' });
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+    expect(init).not.toHaveProperty('redirect');
+    expect(console.error).toHaveBeenCalledWith(
+      `Failed to read RSS for feed ${FEED_ID} (${feed.url})`,
+      new Error('RSS fetch failed: 503'),
+    );
+  });
+});

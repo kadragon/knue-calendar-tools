@@ -12,13 +12,6 @@ export interface RssItem {
   };
 }
 
-export interface PreviewContent {
-  sourceType: "none" | "text" | "image" | "binary";
-  text?: string;
-  imageBase64?: string;
-  contentType?: string;
-}
-
 export interface AiSummary {
   summary: string;
   highlights: string[];

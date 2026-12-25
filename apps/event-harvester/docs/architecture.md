@@ -46,4 +46,5 @@ the same snapshot as an idempotent retry.
 | `src/lib/ai.ts` | Authenticated AI Gateway OpenAI Chat Completions using BYOK |
 | `src/lib/calendar.ts` | Calendar v3 REST and service account JWT signing with WebCrypto |
 | `src/lib/telegram.ts` | Telegram Bot API |
-| `src/lib/rss.ts` | KNUE 행사세미나 RSS (board 28) |
+| `src/lib/knue.ts` | KNUE site requests: RSS feed and announcement images |
+| `src/lib/rss.ts` | KNUE 행사세미나 RSS (board 28) parsing |
