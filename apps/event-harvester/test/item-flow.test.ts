@@ -390,7 +390,8 @@ describe('one item through the real modules', () => {
     });
   });
 
-  it('requests the feed as the harvester and reports a failed one', async () => {
+  const feed = { id: FEED_ID, url: 'https://www.knue.ac.kr/rssBbsNtt.do?bbsNo=28', label: '행사세미나' };
+  const useServiceAccount = async () => {
     const { privateKey } = await crypto.subtle.generateKey(
       { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
       true, ['sign', 'verify'],
@@ -400,9 +401,45 @@ describe('one item through the real modules', () => {
       client_email: 'test@example.test',
       private_key: `-----BEGIN PRIVATE KEY-----\n${der}\n-----END PRIVATE KEY-----`,
     });
+  };
+
+  it.each([
+    ['20 days away', '2026-05-06'],
+    ['45 days away', '2026-05-31'],
+  ])('does not add an event %s again for a second post', async (_label, day) => {
+    await useServiceAccount();
+    const known = {
+      id: 'first-post',
+      summary: '교육연구 국제 학술 세미나 개최 안내',
+      start: { dateTime: `${day}T09:00:00+09:00` },
+      end: { dateTime: `${day}T10:00:00+09:00` },
+      extendedProperties: { private: { nttNo: '60', feedId: FEED_ID } },
+    };
+    lookup = (path) => {
+      const timeMax = new URLSearchParams(path.split('?')[1]).get('timeMax')!;
+      const listed = Date.parse(known.start.dateTime) < Date.parse(timeMax);
+      return Response.json({ items: listed ? [known] : [] });
+    };
+    image = () => new Response(`<rss><channel><item>
+      <title>세미나 재안내</title>
+      <link>https://www.knue.ac.kr/notice?nttNo=70</link>
+      <pubDate>2026-04-16</pubDate>
+      <description>본문</description>
+    </item></channel></rss>`);
+    extracted = {
+      ...extracted, title: '교육연구 국제 학술 세미나 개최 재안내', startDate: day, endDate: day,
+    };
+
+    expect(await run(env, [feed])).toMatchObject({ processed: 1, created: 0, itemFailed: 0 });
+
+    expect(sentTo(EVENTS_URL).filter(({ init }) => init.method === 'POST')).toEqual([]);
+    expect(state.records.get('70')?.eventId).toBe('duplicate-skip');
+  });
+
+  it('requests the feed as the harvester and reports a failed one', async () => {
+    await useServiceAccount();
     lookup = () => Response.json({ items: [] });
     image = () => new Response(null, { status: 503 });
-    const feed = { id: FEED_ID, url: 'https://www.knue.ac.kr/rssBbsNtt.do?bbsNo=28', label: '행사세미나' };
 
     expect(await run(env, [feed])).toMatchObject({ rssFailed: 1, processed: 0 });
 

@@ -160,7 +160,8 @@ export async function listEvents(
     );
     url.searchParams.set("singleEvents", "true");
     url.searchParams.set("orderBy", "startTime");
-    url.searchParams.set("maxResults", "50");
+    // The API maximum: all pages share one timeout, and this list failing ends the run.
+    url.searchParams.set("maxResults", "2500");
     url.searchParams.set("timeMin", params.timeMin);
     url.searchParams.set("timeMax", params.timeMax);
 

@@ -57,6 +57,8 @@ const MAX_CONSECUTIVE_ITEM_FAILURES = 3;
 const MAX_HARVEST_MS = 8 * 60_000;
 const MAX_ITEMS_PER_RUN = 20;
 const MAX_PENDING_RETRIES_PER_FEED = 5;
+// Posts announce events months ahead. Bounded because an endless recurring event has no last page.
+const DUPLICATE_LOOKAHEAD_DAYS = 365;
 
 interface HarvestBudget {
   remaining: number;
@@ -263,7 +265,7 @@ export async function run(
   const lookbackDays = Number.parseInt(env.LOOKBACK_DAYS ?? "60", 10);
   const now = new Date();
   const start = new Date(now.getTime() - lookbackDays * 24 * 60 * 60 * 1000);
-  const end = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+  const end = new Date(now.getTime() + DUPLICATE_LOOKAHEAD_DAYS * 24 * 60 * 60 * 1000);
   const [existing, similarityThreshold] = await Promise.all([
     listEvents(env, accessToken, {
       timeMin: start.toISOString(),
