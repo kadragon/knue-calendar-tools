@@ -125,8 +125,27 @@ describe("Parser", () => {
 		expect(springStart?.start.getFullYear()).toBe(2024);
 	});
 
+	it("skips impossible starts while keeping valid rows", async () => {
+		fetchMock.mockResolvedValue(
+			new Response(`
+      <table class="more_year"><tbody>
+        <tr><td>04 . 31</td><td>Overflow</td></tr>
+        <tr><td>13 . 01</td><td>Invalid month</td></tr>
+        <tr><td>02 . 29</td><td>Non-leap year</td></tr>
+        <tr><td>04 . 30</td><td>Valid</td></tr>
+      </tbody></table>
+    `),
+		);
+
+		const events = await getEventsFromSite(2024);
+
+		expect(events.map((event) => event.title)).toEqual(["Valid"]);
+	});
+
 	it.each([
 		// The year table lists March to the next February; the month table is that of March.
+		[2024, "more_month", "02 . 29 - 03 . 01", "2024-02-29", "2024-03-01"],
+		[2024, "more_year", "04 . 30 - 04 . 31", "2024-04-30", "2024-04-30"],
 		[2024, "more_year", "02 . 28 - 03 . 01", "2025-02-28", "2025-03-01"],
 		[2025, "more_month", "02 . 28 - 03 . 01", "2025-02-28", "2025-03-01"],
 		[2024, "more_year", "12 . 16 - 01 . 03", "2024-12-16", "2025-01-03"],

@@ -20,6 +20,16 @@ const parseDate = (dateText: string, currentYear: number): string | null => {
 	return `${year}-${month}-${day}`;
 };
 
+// Apply the academic year adjustment before checking leap days and other dates.
+const toCalendarDate = (iso: string): Date | null => {
+	const date = new Date(iso);
+	if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== iso) {
+		log("warn", "Invalid calendar date", { iso });
+		return null;
+	}
+	return date;
+};
+
 /**
  * 이벤트가 공휴일인지 확인합니다.
  * @param {string} title - 이벤트 제목.
@@ -127,8 +137,9 @@ export async function getEventsFromSite(currentYear: number): Promise<Event[]> {
 					}
 				}
 
-				const startDate = new Date(startIso);
-				const endDate = new Date(endIso);
+				const startDate = toCalendarDate(startIso);
+				if (!startDate) return;
+				const endDate = toCalendarDate(endIso) ?? startDate;
 
 				events.push({ start: startDate, end: endDate, title });
 			});
