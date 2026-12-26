@@ -12,14 +12,14 @@ A robust Cloudflare Worker that automatically parses the academic calendar from 
   - Sanitizes event titles for better compatibility
 - **Robust Error Handling**: Serves the last stored calendar when regeneration fails
 - **Efficient Caching**: ETag-based HTTP caching for optimal performance
-- **Comprehensive Testing**: 100% test coverage with 52 passing tests
-- **Scheduled Updates**: Automatic calendar refresh using Cloudflare Workers cron triggers
+- **Automated Testing**: Parser, cache and Worker tests
+- **On-demand updates**: Calendar requests trigger regeneration when the edge cache misses and KV has no fresh copy
 
 ## 🚀 Quick Start
 
 ### Prerequisites
 
-- Node.js 18+ and npm
+- Node.js 22 (as used in CI) and npm
 - Cloudflare account with Workers enabled
 - Basic familiarity with Cloudflare Workers and KV
 
@@ -30,7 +30,7 @@ A robust Cloudflare Worker that automatically parses the academic calendar from 
    ```bash
    git clone https://github.com/kadragon/knue-calendar-tools.git
    cd knue-calendar-tools/apps/ics-calendar
-   npm install
+   npm ci
    ```
 
 2. **Configure Cloudflare KV:**
@@ -67,7 +67,6 @@ Access endpoints:
   (missing/invalid/future timestamp or KV error). It never fetches the source site or
   regenerates; a stale status is not proof of an outage, and it says nothing about edge-cached
   or subscriber-side copies.
-- Manual trigger: `http://localhost:8787/cdn-cgi/handler/scheduled`
 
 ## 📅 Calendar Subscription
 
@@ -91,24 +90,24 @@ Replace `your-worker-domain.workers.dev` with your actual Worker URL:
 
 ## 🛠️ Configuration
 
-### Cron Schedule
+### When the calendar refreshes
 
-Update the schedule in `wrangler.toml`:
+A request for `/events.ics` checks the edge cache first. On a miss, the Worker
+reads the `latest` entry in KV. If that copy is missing or has reached its
+freshness limit, the Worker fetches both academic years and rebuilds the calendar.
+There is no scheduled refresh or endpoint to force one.
 
-```toml
-[triggers]
-crons = ["0 */6 * * *"]  # Every 6 hours
-```
+[Cache settings](src/constants.ts) use seconds. Both default to 86,400 seconds
+(24 hours) and apply independently.
 
-### Cache Settings
+- `CACHE_CONFIG.kvTtl` measures freshness from the KV entry's `updatedAt` timestamp.
+  The Worker keeps the old calendar available if regeneration fails.
+- `CACHE_CONFIG.maxAge` sets the HTTP cache lifetime when the Worker serves a
+  fresh calendar, including one read from KV. An edge copy can therefore outlast
+  the KV freshness window.
 
-Modify cache duration in `src/constants.ts`:
-
-```typescript
-export const CACHE_CONFIG = {
-	maxAge: 60 * 60 * 24, // 24 hours in seconds
-} as const;
-```
+If regeneration fails, the Worker serves the stored calendar with a 60-second
+HTTP cache lifetime. If there is no stored copy, it returns HTTP 503.
 
 ## 🧪 Testing
 
@@ -182,9 +181,11 @@ tests/
 
 **Calendar not updating:**
 
-- Check worker logs for parsing errors
-- Verify cron trigger is active
-- Manually trigger: `curl https://your-worker.dev/cdn-cgi/handler/scheduled`
+1. Check `/status.json` for the age of the KV copy. This check does not refresh it.
+2. Request `/events.ics` and inspect `Cache-Control`, `Last-Modified` and `ETag`.
+   An edge cache hit skips the KV check, even when the KV copy is stale.
+3. Check the Worker logs for cache hits, failed source requests and stale
+   fallback responses. An unchanged calendar keeps its ETag after regeneration.
 
 **Events missing or incorrect:**
 
@@ -196,16 +197,6 @@ tests/
 
 - Monitor KV usage and cache hit rates
 - Consider increasing cache duration
-
-### Debug Mode
-
-Enable verbose logging in development:
-
-```bash
-# Set log level in wrangler.toml
-[vars]
-LOG_LEVEL = "debug"
-```
 
 ## 🤝 Contributing
 
@@ -237,7 +228,3 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 
 - **Issues and questions**: [GitHub Issues](https://github.com/kadragon/knue-calendar-tools/issues)
 - **Security**: Report vulnerabilities privately via GitHub Security tab
-
----
-
-Last updated: 2025-07-27
