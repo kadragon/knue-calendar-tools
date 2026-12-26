@@ -269,6 +269,23 @@ describe("Parser", () => {
 		expect(events).toHaveLength(0);
 	});
 
+	it("filters holidays and makeup classes before truncating titles", async () => {
+		const prefix = "A".repeat(42);
+		fetchMock.mockResolvedValue(
+			new Response(`
+      <table class="more_year"><tbody>
+        <tr><td>03 . 01</td><td>${prefix} 수업보강</td></tr>
+        <tr><td>05 . 05</td><td>${prefix} 어린이날</td></tr>
+        <tr><td>05 . 06</td><td>${prefix} Workshop</td></tr>
+      </tbody></table>
+    `),
+		);
+
+		const events = await getEventsFromSite(2024);
+
+		expect(events.map((event) => event.title)).toEqual([`${prefix}...`]);
+	});
+
 	it("should truncate long titles", async () => {
 		const longTitle = "A".repeat(50); // Longer than 45 chars
 		const htmlLongTitle = `
