@@ -4,6 +4,8 @@ import type { GoogleCalendarEvent } from "./calendar.js";
 import { LEGACY_FEED_ID } from "./state.js";
 import { withoutLinks } from "./transforms.js";
 
+const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
+
 export function normalizedLevenshtein(a: string, b: string): number {
   const source = a.trim().toLowerCase();
   const target = b.trim().toLowerCase();
@@ -170,13 +172,14 @@ export async function isDuplicate(
       }
     }
 
-    // 2. Filter by date
-    const eventDate = event.start?.date ?? event.start?.dateTime?.slice(0, 10);
+    // Trace: AC-1, AC-2 — Compare the start day in the candidate's time zone (+09:00).
+    const eventTimeRange = getEventTimeRange(event);
+    const eventDate = eventTimeRange
+      ? new Date(eventTimeRange.start.getTime() + KST_OFFSET_MS).toISOString().slice(0, 10)
+      : event.start?.date;
     if (eventDate !== day) continue;
 
     // 3. Check time range overlap (if both are timed events)
-    const eventTimeRange = getEventTimeRange(event);
-
     if (eventTimeRange && inputTimeRange) {
       // Both are timed events: must have time overlap to be considered duplicate
       if (!timeRangesOverlap(eventTimeRange, inputTimeRange)) {
