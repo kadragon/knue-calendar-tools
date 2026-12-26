@@ -157,7 +157,7 @@ tests/
 ### Event Processing Pipeline
 
 1. **Fetch**: Retrieve HTML from KNUE academic calendar
-2. **Parse**: Extract event data using CSS selectors
+2. **Parse**: Extract event data from the calendar tables
 3. **Filter**: Remove holidays and maintenance events
 4. **Sanitize**: Clean titles for ICS compliance
 5. **Transform**: Convert to RFC 5545 format
@@ -190,7 +190,7 @@ tests/
 **Events missing or incorrect:**
 
 - KNUE website structure may have changed
-- Update CSS selectors in `src/parser.ts`
+- Update the table classes in `PARSER_CONFIG` (`src/constants.ts`)
 - Check holiday filtering logic
 
 **Performance issues:**
