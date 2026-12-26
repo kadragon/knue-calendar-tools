@@ -98,12 +98,12 @@ export async function getEventsFromSite(currentYear: number): Promise<Event[]> {
 					.replace(/\s+/g, " ") // Collapse whitespace
 					.trim(); // Remove leading/trailing whitespace
 
-				if (title.length > 45) {
-					title = `${title.substring(0, 42)}...`;
-				}
-
 				if (!title || title.includes("수업보강") || isHoliday(title)) {
 					return; // continue to next row
+				}
+
+				if (title.length > 45) {
+					title = `${title.substring(0, 42)}...`;
 				}
 
 				// Parse date range (e.g., "02 . 28 - 03 . 01" or "03 . 01")
