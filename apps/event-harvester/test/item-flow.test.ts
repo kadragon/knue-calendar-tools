@@ -164,6 +164,62 @@ describe('one item through the real modules', () => {
       expect(sentTo(EVENTS_URL)).toHaveLength(4);
     });
 
+    // Trace: AC-1
+    it('finishes a saved plan without duplicating another post that succeeded meanwhile', async () => {
+      await useServiceAccount();
+      const listed: GoogleCalendarEvent[] = [];
+      lookup = () => Response.json({ items: listed });
+      image = () => new Response(`<rss><channel>${['71', '70'].map((id) =>
+        `<item><title>Workshop</title><link>https://example.test/?nttNo=${id}</link></item>`,
+      ).join('')}</channel></rss>`);
+      let attempts = 0;
+      insert = (_id, event) => {
+        if (++attempts === 1) return new Response(null, { status: 503 });
+        listed.push(event as GoogleCalendarEvent);
+        return Response.json(event);
+      };
+
+      expect(await run(env, [feed])).toMatchObject({ created: 1, itemFailed: 1 });
+      expect(state.plans.has('71')).toBe(true);
+      expect(await run(env, [feed])).toMatchObject({ created: 0, itemFailed: 0 });
+
+      expect(attempts).toBe(2);
+      expect(state.plans.size).toBe(0);
+      expect(state.records.get('71')?.eventId).toBe('duplicate-skip');
+      expect(sentTo('https://api.telegram.org/')).toHaveLength(1);
+    });
+
+    // Trace: AC-2, AC-3
+    it('preserves IDs and alerts across a skipped retry and another interruption', async () => {
+      const second = { ...extracted, title: 'Second', startTime: '12:00', endTime: '13:00' };
+      const third = { ...extracted, title: 'Third', startTime: '14:00', endTime: '15:00' };
+      const single = answer;
+      answer = (name, prompt) => name === 'announcement_summary'
+        ? single(name, prompt)
+        : { events: [extracted, second, third] };
+      insert = () => new Response(null, { status: 503 });
+      await expect(process(item())).rejects.toThrow('503');
+      const first = JSON.parse(sentTo(EVENTS_URL)[0].init.body as string);
+      const existing = [{
+        ...first, id: 'other', extendedProperties: { private: { feedId: FEED_ID, nttNo: '71' } },
+      }];
+      const retry = () => processNewItem(env, FEED_ID, item(), 'token', existing, 0.85);
+      insert = (_id, event) => 'summary' in event && event.summary === 'Third'
+        ? new Response(null, { status: 503 })
+        : Response.json(event);
+      await expect(retry()).rejects.toThrow('503');
+      expect(sentTo('https://api.telegram.org/')).toHaveLength(0);
+
+      insert = (_id, event) => Response.json(event);
+      expect(await retry()).toHaveLength(2);
+      const attempts = sentTo(EVENTS_URL).map(({ init }) => JSON.parse(init.body as string));
+      expect(attempts.map(({ summary }) => summary)).toEqual([first.summary, 'Second', 'Third', 'Third']);
+      expect(new Set(attempts.map(({ id }) => id)).size).toBe(3);
+      expect(attempts[3].id).toBe(attempts[2].id);
+      const alerts = sentTo('https://api.telegram.org/').map(({ init }) => JSON.parse(init.body as string).text);
+      expect(alerts).toEqual([expect.stringContaining('Second'), expect.stringContaining('Third')]);
+    });
+
     it('sends the whole event with its source properties and attachment', async () => {
       await process(item({ filename: 'plan.pdf', url: 'https://www.knue.ac.kr/plan' }));
 
@@ -299,6 +355,23 @@ describe('one item through the real modules', () => {
       ]);
       expect(state.records.has('70')).toBe(true);
       expect(state.plans.has('70')).toBe(false);
+    });
+
+    // Trace: AC-3
+    it('reconciles a timed-out insert even when another post also matches', async () => {
+      insert = () => new Response(null, { status: 503 });
+      await expect(process(item())).rejects.toThrow('503');
+      const own = JSON.parse(sentTo(EVENTS_URL)[0].init.body as string);
+      const other = {
+        ...own, id: 'other', extendedProperties: { private: { feedId: FEED_ID, nttNo: '71' } },
+      };
+      insert = () => new Response(null, { status: 409 });
+      lookup = () => Response.json(own);
+
+      const result = await processNewItem(env, FEED_ID, item(), 'token', [other, own], 0.85);
+
+      expect(result).toEqual([{ ...own, recovered: true }]);
+      expect(state.records.get('70')?.eventId).toBe(own.id);
     });
 
     it('recovers its own event after a conflict', async () => {

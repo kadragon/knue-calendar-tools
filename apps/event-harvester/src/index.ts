@@ -116,6 +116,7 @@ type PreparedEvent = {
   input: CalendarEventInput;
   hash: string;
   meta: ProcessedRecord;
+  skipped?: true;
 };
 
 // Stage 2: Validate one event group (original + splits) against existing events.
@@ -206,8 +207,14 @@ async function executeItemPlan(
   accessToken: string,
   existingEvents: GoogleCalendarEvent[],
   deadline: number,
+  retryThreshold?: number,
 ): Promise<GoogleCalendarEvent[]> {
   const createdEvents = plan.confirmedEvents ??= [];
+  // Trace: AC-1, AC-3 — Only compare retries with other posts, never this plan's own writes.
+  const otherPosts = retryThreshold === undefined ? [] : existingEvents.filter((event) => {
+    const source = event.extendedProperties?.private;
+    return source?.nttNo && (source.nttNo !== itemId || (source.feedId ?? LEGACY_FEED_ID) !== feedId);
+  });
   // Trace: AC-1 — Later posts must see confirmed inserts even if the next write fails.
   const remember = (event: GoogleCalendarEvent) => {
     if (!existingEvents.some((known) => known.id === event.id)) {
@@ -220,13 +227,28 @@ async function executeItemPlan(
     plan.lastAttemptedAt = Date.now();
     await putPendingPlan(env, feedId, itemId, plan);
   }
-  for (let index = createdEvents.length; index < plan.events.length; index++) {
+  // Trace: AC-2 — Keep original indices for stable IDs. Only confirmed inputs get alerts.
+  const confirmedInputs: PreparedEvent[] = [];
+  for (const [index, event] of plan.events.entries()) {
+    if (event.skipped) continue;
+    if (confirmedInputs.length < previouslyConfirmed) {
+      confirmedInputs.push(event);
+      continue;
+    }
     if (Date.now() >= deadline) throw new Error("Harvest time budget exhausted");
-    const event = plan.events[index];
     const eventId = await stableEventId(feedId, itemId, index);
+    const input = withValidPartTimes(event.input);
+    // An earlier insert may have succeeded despite a timeout. Let createEvent verify ownership.
+    if (retryThreshold !== undefined && !existingEvents.some((known) => known.id === eventId)
+        && await isDuplicate(otherPosts, input, { threshold: retryThreshold })) {
+      event.skipped = true;
+      plan.duplicateHash ??= event.hash;
+      continue;
+    }
     const created = await createEvent(env, accessToken, {
-      eventId, input: withValidPartTimes(event.input), meta: event.meta, attachment: plan.attachment,
+      eventId, input, meta: event.meta, attachment: plan.attachment,
     });
+    confirmedInputs.push(event);
     createdEvents.push(created);
     remember(created);
     await putPendingPlan(env, feedId, itemId, plan);
@@ -238,7 +260,7 @@ async function executeItemPlan(
     eventId: last?.id ?? (plan.duplicateHash ? "duplicate-skip" : ""),
     nttNo: itemId,
     processedAt: new Date().toISOString(),
-    hash: plan.events.at(-1)?.hash ?? plan.duplicateHash ?? "",
+    hash: confirmedInputs.at(-1)?.hash ?? plan.duplicateHash ?? "",
     feedId,
   });
 
@@ -247,7 +269,7 @@ async function executeItemPlan(
     if (index < previouslyConfirmed) remember(event);
     if (Date.now() >= deadline) continue;
     await sendNotification({
-      eventTitle: plan.events[index].input.title,
+      eventTitle: confirmedInputs[index].input.title,
       rssUrl: plan.rssUrl,
       eventUrl: eventUrl(env, event),
     }, env);
@@ -264,9 +286,11 @@ export async function processNewItem(
   similarityThreshold: number,
   deadline = Date.now() + MAX_HARVEST_MS,
 ): Promise<GoogleCalendarEvent[]> {
-  const plan = await getPendingPlan<PendingPlan>(env, feedId, item.id)
-    ?? await prepareItemPlan(env, feedId, item, existingEvents, similarityThreshold);
-  return executeItemPlan(env, feedId, item.id, plan, accessToken, existingEvents, deadline);
+  const saved = await getPendingPlan<PendingPlan>(env, feedId, item.id);
+  const plan = saved ?? await prepareItemPlan(env, feedId, item, existingEvents, similarityThreshold);
+  return executeItemPlan(
+    env, feedId, item.id, plan, accessToken, existingEvents, deadline, saved ? similarityThreshold : undefined,
+  );
 }
 
 // Short summaries of different posts can read alike. A distant event is matched by title alone, so
@@ -354,7 +378,9 @@ async function runFeed(
       continue;
     }
     try {
-      const result = await executeItemPlan(env, feed.id, nttNo, plan, accessToken, existing, budget.deadline);
+      const result = await executeItemPlan(
+        env, feed.id, nttNo, plan, accessToken, existing, budget.deadline, similarityThreshold,
+      );
       processed += 1;
       created += result.length;
       watermark.handled(nttNo);
