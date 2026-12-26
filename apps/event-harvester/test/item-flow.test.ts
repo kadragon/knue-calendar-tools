@@ -136,6 +136,46 @@ describe('one item through the real modules', () => {
   });
 
   describe('calendar insert', () => {
+    it.each(['request', 'body'])('recovers a lost insert response before the next matching post (%s)', async (stage) => {
+      insert = (_id, event) => {
+        lookup = () => Response.json(event);
+        if (stage === 'body') return new Response('{');
+        throw new DOMException('Timed out', 'TimeoutError');
+      };
+      const existing: GoogleCalendarEvent[] = [];
+      const first = { ...item(), id: '71' };
+
+      await processNewItem(env, FEED_ID, first, 'token', existing, 0.85);
+      await processNewItem(env, FEED_ID, item(), 'token', existing, 0.85);
+
+      const calls = sentTo(EVENTS_URL);
+      expect(calls).toHaveLength(2);
+      expect(calls[1].url).toBe(`${EVENTS_URL}/${state.records.get(first.id)?.eventId}`);
+      expect(calls[1].init.signal).not.toBe(calls[0].init.signal);
+      expect(state.records.get('70')?.eventId).toBe('duplicate-skip');
+      expect(state.plans.size).toBe(0);
+      expect(sentTo('https://api.telegram.org/')).toHaveLength(1);
+    });
+
+    it.each(['foreign', 'missing', 'expired'])('keeps an unconfirmed insert retryable (%s)', async (scenario) => {
+      const error = new TypeError('Connection lost');
+      insert = () => {
+        if (scenario === 'expired') vi.setSystemTime(NOW.getTime() + 1000);
+        throw error;
+      };
+      lookup = (id) => scenario === 'foreign'
+        ? Response.json({ id, extendedProperties: { private: { knueHarvestId: id, nttNo: '71', feedId: FEED_ID } } })
+        : new Response(null, { status: 404 });
+
+      await expect(processNewItem(env, FEED_ID, item(), 'token', [], 0.85, NOW.getTime() + 1000))
+        .rejects.toBe(error);
+
+      expect(sentTo(EVENTS_URL)).toHaveLength(scenario === 'expired' ? 1 : 2);
+      expect(state.plans.has('70')).toBe(true);
+      expect(state.records.size).toBe(0);
+      expect(sentTo('https://api.telegram.org/')).toHaveLength(0);
+    });
+
     it('matches a partial insert in the same run but respects a deletion before a failed retry', async () => {
       const first = { ...item(), id: '71' };
       const second = { ...extracted, title: 'Second', startTime: '12:00', endTime: '13:00' };
