@@ -323,12 +323,15 @@ export async function run(
   const total: HarvestStats = { ...EMPTY_STATS };
 
   for (const feed of feeds) {
+    // Trace: AC-1 — Keep completed work visible even when a later state call fails.
+    const stats = { ...EMPTY_STATS };
     try {
-      addStats(total, await runFeed(env, feed, accessToken, existing, similarityThreshold, budget));
+      await runFeed(env, feed, accessToken, existing, similarityThreshold, budget, stats);
     } catch (error) {
       console.error(`Failed to process feed ${feed.id} (${feed.url})`, error);
-      total.feedFailed += 1;
+      stats.feedFailed += 1;
     }
+    addStats(total, stats);
   }
 
   console.log(formatHarvestSummary(total));
@@ -358,11 +361,8 @@ async function runFeed(
   existing: GoogleCalendarEvent[],
   similarityThreshold: number,
   budget: HarvestBudget,
-): Promise<Partial<HarvestStats>> {
-  let processed = 0;
-  let created = 0;
-  let itemFailed = 0;
-  let deferredCount = 0;
+  stats: HarvestStats,
+): Promise<void> {
   const skippedItems: string[] = [];
   const alreadyProcessedItems: string[] = [];
   const watermark = new WatermarkTracker();
@@ -374,19 +374,19 @@ async function runFeed(
     pending.add(nttNo);
     if (index >= MAX_PENDING_RETRIES_PER_FEED || !claimAttempt(budget)) {
       watermark.retrySavedPlan(nttNo);
-      deferredCount += 1;
+      stats.deferred += 1;
       continue;
     }
     try {
       const result = await executeItemPlan(
         env, feed.id, nttNo, plan, accessToken, existing, budget.deadline, similarityThreshold,
       );
-      processed += 1;
-      created += result.length;
+      stats.processed += 1;
+      stats.created += result.length;
       watermark.handled(nttNo);
     } catch (error) {
       console.error(`Failed to resume item ${nttNo} (feed=${feed.id})`, error);
-      itemFailed += 1;
+      stats.itemFailed += 1;
       watermark.retrySavedPlan(nttNo);
     }
   }
@@ -396,7 +396,8 @@ async function runFeed(
     items = parseRss(await fetchRssFeed(feed.url));
   } catch (error) {
     console.error(`Failed to read RSS for feed ${feed.id} (${feed.url})`, error);
-    return { processed, created, itemFailed, deferred: deferredCount, rssFailed: 1 };
+    stats.rssFailed += 1;
+    return;
   }
   const maxProcessedId = await getMaxProcessedId(env, feed.id);
   for (const [position, item] of items.entries()) {
@@ -410,7 +411,7 @@ async function runFeed(
         // Trace: AC-1 — an early-exit item must not retain a stale failure streak.
         await clearItemFailureCount(env, feed.id, item.id);
         alreadyProcessedItems.push(item.id);
-        processed += 1;
+        stats.processed += 1;
         break;
       }
 
@@ -428,7 +429,7 @@ async function runFeed(
         // Trace: AC-1 — a successful prior run clears any stale failure streak.
         await clearItemFailureCount(env, feed.id, item.id);
         alreadyProcessedItems.push(item.id);
-        processed += 1;
+        stats.processed += 1;
         watermark.handled(item.id);
         continue;
       }
@@ -439,14 +440,14 @@ async function runFeed(
         console.warn(
           `[${feed.id}] Permanently skipped item ${item.id} after ${failureCount} consecutive failures`,
         );
-        processed += 1;
+        stats.processed += 1;
         watermark.handled(item.id);
         continue;
       }
 
       if (!claimAttempt(budget)) {
         watermark.stopEarly();
-        deferredCount += items.slice(position).filter((later) =>
+        stats.deferred += items.slice(position).filter((later) =>
           !pending.has(later.id)
             && !isCovered(later.id, maxProcessedId)
             && isWithinLastWeek(later.pubDate),
@@ -457,8 +458,8 @@ async function runFeed(
       const results = await processNewItem(
         env, feed.id, item, accessToken, existing, similarityThreshold, budget.deadline,
       );
-      processed += 1;
-      created += results.length;
+      stats.processed += 1;
+      stats.created += results.length;
       watermark.handled(item.id);
     } catch (error) {
       // Separate the two abort causes in the logs: a parse failure means the model
@@ -466,7 +467,7 @@ async function runFeed(
       // than at the gateway being down.
       const cause = error instanceof AiResponseParseError ? "unusable AI response" : "error";
       console.error(`Failed to process item ${item.id} (feed=${feed.id}) — ${cause}`, error);
-      itemFailed += 1;
+      stats.itemFailed += 1;
       // The stored watermark already covers this item and every item below it.
       if (covered) break;
       if (error instanceof AiResponseParseError && await reachedFailureLimit(env, feed.id, item.id)) {
@@ -495,6 +496,4 @@ async function runFeed(
       `[${feed.id}] Already processed ${alreadyProcessedItems.length} items (max_id: ${maxProcessedId})`,
     );
   }
-
-  return { processed, created, itemFailed, deferred: deferredCount };
 }

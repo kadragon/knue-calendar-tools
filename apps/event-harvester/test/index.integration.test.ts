@@ -379,6 +379,32 @@ describe('Integration Tests', () => {
         ]);
       });
 
+      it.each(['read', 'write'])('keeps completed counts when the watermark %s fails', async (operation) => {
+        const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        okFeed();
+        stubAi();
+        if (operation === 'read') {
+          const input = { title: 'Saved', description: '', startDate: '2026-04-20', endDate: '2026-04-20' };
+          const meta = { eventId: '', nttNo: '101', processedAt: '2026-04-16', hash: 'old', feedId: NOTICE_FEED.id };
+          const plan = { events: [{ input, hash: meta.hash, meta }], rssUrl: 'https://example.com/101' };
+          vi.mocked(listPendingPlans).mockResolvedValue([{ nttNo: '101', plan }]);
+          vi.mocked(parseRss).mockReturnValue([]);
+          vi.mocked(getMaxProcessedId).mockRejectedValue(new Error('read failed'));
+        } else {
+          vi.mocked(parseRss).mockReturnValue([item('101')]);
+          vi.mocked(updateMaxProcessedId).mockRejectedValue(new Error('write failed'));
+        }
+
+        const stats = await run(mockEnv, [NOTICE_FEED]);
+
+        expect(completeItem).toHaveBeenCalledTimes(1);
+        expect(stats).toMatchObject({ created: 1, processed: 1, feedFailed: 1 });
+        expect(summaryLines(log)).toEqual([
+          'Harvest summary created=1 processed=1 rss_failed=0 item_failed=0 feed_failed=1 deferred=0 status=attention reasons=feed_failed',
+        ]);
+      });
+
       it('reports an unclassified feed-level error as feed_failed', async () => {
         const log = vi.spyOn(console, 'log').mockImplementation(() => {});
         vi.spyOn(console, 'error').mockImplementation(() => {});
