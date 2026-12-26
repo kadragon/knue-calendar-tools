@@ -275,6 +275,37 @@ describe("isDuplicate - related links", () => {
 });
 
 describe("isDuplicate - Time-based scenarios", () => {
+  it("matches a KST deadline listed on the previous UTC date", async () => {
+    const deadline = { dateTime: "2027-01-06T23:30:00Z" };
+    const result = await isDuplicate(
+      [{ id: "1", summary: "Deadline", start: deadline, end: deadline }],
+      {
+        title: "Deadline", description: "",
+        startDate: "2027-01-07", endDate: "2027-01-07",
+        startTime: "08:30", endTime: "08:30",
+      },
+      { threshold: 0.85 },
+    );
+    expect(result).toBe(true);
+  });
+
+  it("keeps overlapping events with different KST start dates separate", async () => {
+    const result = await isDuplicate(
+      [{
+        id: "1", summary: "Workshop",
+        start: { dateTime: "2027-01-06T15:00:00Z" },
+        end: { dateTime: "2027-01-06T16:00:00Z" },
+      }],
+      {
+        title: "Workshop", description: "",
+        startDate: "2027-01-06", endDate: "2027-01-07",
+        startTime: "23:30", endTime: "00:30",
+      },
+      { threshold: 0.85 },
+    );
+    expect(result).toBe(false);
+  });
+
   it("does not match same-day events with non-overlapping times", async () => {
     const existingEvents = [
       {
