@@ -637,6 +637,19 @@ describe('Integration Tests', () => {
         expect(stats.feedFailed).toBe(1);
       });
 
+      it.each([false, true])('processes uncovered IDs after covered items (reset fails: %s)', async (fails) => {
+        vi.mocked(getMaxProcessedId).mockResolvedValue(100);
+        vi.mocked(parseRss).mockReturnValue(['103', '100', '99', '102', 'fallback'].map(item));
+        if (fails) vi.mocked(clearItemFailureCount).mockRejectedValue(storageDown);
+
+        const stats = await run(mockEnv, [NOTICE_FEED]);
+
+        expect(completedIds()).toEqual(['103', '102', 'fallback']);
+        expect(clearItemFailureCount).toHaveBeenCalledExactlyOnceWith(mockEnv, NOTICE_FEED.id, '100');
+        expect(stats.itemFailed).toBe(fails ? 1 : 0);
+        expect(updateMaxProcessedId).toHaveBeenCalledExactlyOnceWith(mockEnv, NOTICE_FEED.id, '103');
+      });
+
       it('still stops at a covered item, without holding the watermark for it', async () => {
         vi.mocked(getMaxProcessedId).mockResolvedValue(102);
         vi.mocked(clearItemFailureCount).mockRejectedValue(storageDown);
