@@ -1,12 +1,14 @@
 # KNUE Calendar Tools
 
-Two independently deployed Cloudflare Workers in one repository.
+한국교원대학교의 학사일정과 공지사항을 캘린더로 제공하는 두 앱을 관리합니다. 각 앱은 Cloudflare Workers에 독립적으로 배포합니다.
 
-| App | Input | Output |
+| 앱 | 데이터 출처 | 주요 기능 |
 | --- | --- | --- |
-| [ICS calendar](apps/ics-calendar/) | Official KNUE academic calendar | Existing ICS subscription and status endpoint |
-| [Event harvester](apps/event-harvester/) | KNUE announcements RSS | Google Calendar events and Telegram notifications |
+| [학사일정 캘린더](apps/ics-calendar/) | 한국교원대학교 공식 학사일정 | 기존 주소로 ICS 구독 제공, `/status.json`에서 캐시 상태 확인 |
+| [공지사항 수집기](apps/event-harvester/) | 한국교원대학교 공지사항 RSS | Google Calendar에 일정 등록, 설정 시 Telegram 알림 전송 |
 
-Run npm commands from the corresponding app directory. Each app keeps its own
-lockfile, Wrangler configuration, and CI workflow. The [harvester runbook](apps/event-harvester/docs/runbook.md)
-covers staging, snapshot import, and cutover. [Migration design](docs/design/knue-calendar-workers.md).
+학사일정은 ICS 요청이 들어오면 캐시 상태에 따라 갱신합니다. 공지사항 수집기는 운영 환경에서 15분마다 실행되며, 스테이징에서는 자동 실행되지 않습니다.
+
+각 앱은 `package-lock.json`, Wrangler 설정, CI 워크플로를 따로 관리합니다. CI와 같은 Node.js 22 환경에서 작업할 앱의 디렉터리로 이동한 뒤 `npm ci`로 의존성을 설치하고 `npm test`로 테스트를 실행합니다.
+
+스테이징 설정, 스냅샷 가져오기, 운영 전환 절차는 [수집기 운영 가이드](apps/event-harvester/docs/runbook.md)를 참고하세요. 두 앱을 Cloudflare Workers로 이전한 배경은 [이전 설계 문서](docs/design/knue-calendar-workers.md)에 정리했습니다.
