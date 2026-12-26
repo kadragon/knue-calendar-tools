@@ -164,6 +164,46 @@ describe('one item through the real modules', () => {
       expect(sentTo(EVENTS_URL)).toHaveLength(4);
     });
 
+    // Trace: AC-1, AC-2
+    it.each([
+      ['deleted', '2026-04-20', false, 'cancelled'],
+      ['not found', '2026-04-20', false, 404],
+      ['gone', '2026-04-20', false, 410],
+      ['still listed', '2026-04-20', true, null],
+      ['outside the listing window', '2027-05-01', false, null],
+      ['now recurring', '2026-04-20', false, 'confirmed'],
+      ['moved past the window', '2026-04-20', false, 'confirmed'],
+      ['unavailable', '2026-04-20', false, 503],
+    ] as const)('handles a successful retry when the first event is %s', async (scenario, date, listed, status) => {
+      const first = { ...extracted, startDate: date, endDate: date };
+      const second = { ...extracted, title: 'Second', startTime: '12:00', endTime: '13:00' };
+      const summary = answer;
+      let events: Record<string, unknown>[] = [first, second];
+      answer = (name, prompt) => name === 'announcement_summary' ? summary(name, prompt) : { events };
+      const existing: GoogleCalendarEvent[] = [];
+      insert = (_id, event) => 'summary' in event && event.summary === 'Second'
+        ? new Response(null, { status: 503 })
+        : Response.json(event);
+      const attempt = (id: string) => processNewItem(env, FEED_ID, { ...item(), id }, 'token', existing, 0.85);
+      await expect(attempt('71')).rejects.toThrow('503');
+
+      const savedId = existing[0].id;
+      if (!listed) existing.length = 0;
+      if (scenario === 'now recurring') existing.push({ id: `${savedId}_20260420T000000Z` });
+      lookup = (id) => typeof status === 'number' ? new Response(null, { status }) : Response.json({ id, status });
+      insert = (_id, event) => Response.json(event);
+      expect(await attempt('71')).toHaveLength(2);
+      const reads = sentTo(EVENTS_URL).filter(({ init }) => init.method !== 'POST');
+      expect(reads.map(({ url }) => url)).toEqual(status ? [`${EVENTS_URL}/${savedId}`] : []);
+      const alerts = sentTo('https://api.telegram.org/').map(({ init }) => JSON.parse(init.body as string).text);
+      expect(alerts.at(-1)).toContain('Second');
+      const deleted = status === 'cancelled' || status === 404 || status === 410;
+      expect(alerts).toHaveLength(deleted ? 1 : 2);
+      events = [first];
+      expect(await attempt('72')).toHaveLength(status ? 1 : 0);
+      expect(sentTo(EVENTS_URL).length - reads.length).toBe(status ? 4 : 3);
+    });
+
     // Trace: AC-1
     it('finishes a saved plan without duplicating another post that succeeded meanwhile', async () => {
       await useServiceAccount();

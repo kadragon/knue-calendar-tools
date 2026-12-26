@@ -194,6 +194,28 @@ export async function listEvents(
   return allEvents;
 }
 
+// An expanded, time-bounded listing can omit a live recurring or rescheduled event.
+export async function isEventDeleted(
+  env: CalendarEnv, token: string, eventId: string, remainingMs: number,
+): Promise<boolean> {
+  const calendar = encodeURIComponent(env.GOOGLE_CALENDAR_ID);
+  const url = `https://www.googleapis.com/calendar/v3/calendars/${calendar}/events/${encodeURIComponent(eventId)}`;
+  try {
+    const response = await fetch(url, {
+      signal: AbortSignal.timeout(Math.min(remainingMs, CALENDAR_TIMEOUT_MS)),
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (response.status === 404 || response.status === 410) return true;
+    if (!response.ok) throw new Error(`Calendar lookup error ${response.status}`);
+    const event = await response.json() as GoogleCalendarEvent;
+    return event.id === eventId && event.status === "cancelled";
+  } catch (error) {
+    // A failed check must not discard an alert after the plan has completed.
+    console.warn("Could not check saved event for deletion", error);
+    return false;
+  }
+}
+
 /**
  * Create the event under an ID the caller derives from its source, so a repeated call finds the
  * event of an earlier one instead of adding a second. Throws when the ID belongs to another post.
