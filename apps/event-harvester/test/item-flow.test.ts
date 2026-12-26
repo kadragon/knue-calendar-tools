@@ -245,6 +245,40 @@ describe('one item through the real modules', () => {
     });
 
     // Trace: AC-1
+    // Trace: AC-1, AC-2
+    it.each([
+      ['first pass', '2026-04-25'],
+      ['retry', '2026-04-25'],
+      ['first pass', '2026-04-24'],
+      ['retry', '2026-04-24'],
+    ])('checks each split date on %s with deadline %s', async (phase, endDate) => {
+      extracted = { ...extracted, title: 'Spring workshop registration', startTime: null, endTime: null, endDate };
+      const existing: GoogleCalendarEvent[] = [];
+      const processPost = (id: string) =>
+        processNewItem(env, FEED_ID, { ...item(), id }, 'token', existing, 0.85);
+      if (phase === 'retry') {
+        insert = () => new Response(null, { status: 503 });
+        await expect(processPost('70')).rejects.toThrow();
+        expect(state.plans.has('70')).toBe(true);
+      }
+
+      insert = (_id, event) => Response.json(event);
+      extracted.endDate = '2026-04-24';
+      await processPost('71');
+      extracted.endDate = endDate;
+      sent = [];
+      await processPost('70');
+
+      const distinct = endDate !== '2026-04-24';
+      expect(existing.map(event => event.start?.date)).toEqual([
+        '2026-04-20', '2026-04-24', ...(distinct ? [endDate] : []),
+      ]);
+      expect(sentTo(EVENTS_URL)).toHaveLength(distinct ? 1 : 0);
+      expect(sentTo('https://api.telegram.org/')).toHaveLength(distinct ? 1 : 0);
+      expect(state.records.get('70')?.eventId).toBe(distinct ? existing[2].id : 'duplicate-skip');
+      expect(state.plans.size).toBe(0);
+    });
+
     it('finishes a saved plan without duplicating another post that succeeded meanwhile', async () => {
       await useServiceAccount();
       const listed: GoogleCalendarEvent[] = [];

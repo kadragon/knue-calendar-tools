@@ -140,7 +140,7 @@ async function validateEventGroup(
   feedId: string,
   itemId: string,
   threshold: number,
-): Promise<{ kind: "duplicate"; skipHash: string } | { kind: "novel"; prepared: PreparedEvent[] }> {
+): Promise<PreparedEvent[]> {
   const eventsToCreate = splitLongEvent(eventInput);
   const prepared: PreparedEvent[] = [];
 
@@ -154,15 +154,16 @@ async function validateEventGroup(
       feedId,
     };
 
+    const event: PreparedEvent = { input: splitEvent, hash, meta };
     if (await isDuplicate(existingEvents, splitEvent, { threshold, meta })) {
       console.log(`Duplicate detected for ${itemId} event: ${splitEvent.title}`);
-      return { kind: "duplicate", skipHash: prepared[0]?.hash ?? hash };
+      // Trace: AC-1, AC-2 — Preserve the same split indices as a retry.
+      event.skipped = true;
     }
-
-    prepared.push({ input: splitEvent, hash, meta });
+    prepared.push(event);
   }
 
-  return { kind: "novel", prepared };
+  return prepared;
 }
 
 interface PendingPlan {
@@ -189,14 +190,11 @@ async function prepareItemPlan(
   };
   const seenInputs = new Set<string>();
   for (const eventInput of eventInputs) {
-    const result = await validateEventGroup(
+    const prepared = await validateEventGroup(
       eventInput, existingEvents, feedId, item.id, similarityThreshold,
     );
-    if (result.kind === "duplicate") {
-      plan.duplicateHash ??= result.skipHash;
-      continue;
-    }
-    for (const event of result.prepared) {
+    for (const event of prepared) {
+      if (event.skipped) plan.duplicateHash ??= event.hash;
       const key = JSON.stringify(event.input);
       if (seenInputs.has(key)) continue;
       plan.events.push(event);
