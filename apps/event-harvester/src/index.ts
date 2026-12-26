@@ -67,6 +67,18 @@ interface HarvestBudget {
   deadline: number;
 }
 
+class HarvestDeadlineError extends Error {}
+
+// Trace: AC-1, AC-2 — Only the internal deadline defers an attempted item.
+function recordItemError(stats: HarvestStats, error: unknown, message: string): void {
+  if (error instanceof HarvestDeadlineError) {
+    stats.deferred += 1;
+    return;
+  }
+  console.error(message, error);
+  stats.itemFailed += 1;
+}
+
 function claimAttempt(budget: HarvestBudget): boolean {
   if (budget.remaining <= 0 || Date.now() >= budget.deadline) return false;
   budget.remaining -= 1;
@@ -235,7 +247,7 @@ async function executeItemPlan(
       confirmedInputs.push(event);
       continue;
     }
-    if (Date.now() >= deadline) throw new Error("Harvest time budget exhausted");
+    if (Date.now() >= deadline) throw new HarvestDeadlineError("Harvest time budget exhausted");
     const eventId = await stableEventId(feedId, itemId, index);
     const input = withValidPartTimes(event.input);
     // An earlier insert may have succeeded despite a timeout. Let createEvent verify ownership.
@@ -254,7 +266,7 @@ async function executeItemPlan(
     await putPendingPlan(env, feedId, itemId, plan);
   }
 
-  if (Date.now() >= deadline) throw new Error("Harvest time budget exhausted");
+  if (Date.now() >= deadline) throw new HarvestDeadlineError("Harvest time budget exhausted");
   const last = createdEvents.at(-1);
   await completeItem(env, feedId, itemId, {
     eventId: last?.id ?? (plan.duplicateHash ? "duplicate-skip" : ""),
@@ -385,8 +397,7 @@ async function runFeed(
       stats.created += result.length;
       watermark.handled(nttNo);
     } catch (error) {
-      console.error(`Failed to resume item ${nttNo} (feed=${feed.id})`, error);
-      stats.itemFailed += 1;
+      recordItemError(stats, error, `Failed to resume item ${nttNo} (feed=${feed.id})`);
       watermark.retrySavedPlan(nttNo);
     }
   }
@@ -466,8 +477,7 @@ async function runFeed(
       // answered and we could not use it, which points at the prompt or schema rather
       // than at the gateway being down.
       const cause = error instanceof AiResponseParseError ? "unusable AI response" : "error";
-      console.error(`Failed to process item ${item.id} (feed=${feed.id}) — ${cause}`, error);
-      stats.itemFailed += 1;
+      recordItemError(stats, error, `Failed to process item ${item.id} (feed=${feed.id}) — ${cause}`);
       // The stored watermark already covers this item and every item below it.
       if (covered) break;
       if (error instanceof AiResponseParseError && await reachedFailureLimit(env, feed.id, item.id)) {

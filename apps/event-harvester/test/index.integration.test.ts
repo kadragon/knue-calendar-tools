@@ -346,6 +346,36 @@ describe('Integration Tests', () => {
         ]);
       });
 
+      it.each(['new', 'saved'])('counts a %s plan interrupted by the deadline as deferred', async (source) => {
+        const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+        okFeed();
+        stubAi();
+        vi.mocked(parseRss).mockReturnValue([item('101')]);
+        const deadline = Date.now() + 8 * 60_000;
+        if (source === 'new') {
+          vi.mocked(putPendingPlan).mockImplementationOnce(async () => {
+            vi.setSystemTime(deadline);
+          });
+        } else {
+          const input = { title: 'Saved', description: '', startDate: '2026-04-20', endDate: '2026-04-20' };
+          const meta = { eventId: '', nttNo: '101', processedAt: '2026-04-16', hash: 'old', feedId: NOTICE_FEED.id };
+          const plan = { events: [{ input, hash: meta.hash, meta }], rssUrl: 'https://example.com/101' };
+          vi.mocked(listPendingPlans).mockResolvedValue([{ nttNo: '101', plan }]);
+          vi.mocked(createEvent).mockImplementationOnce(async () => {
+            vi.setSystemTime(deadline);
+            return { id: 'confirmed' };
+          });
+        }
+
+        await run(mockEnv, [NOTICE_FEED]);
+
+        expect(createEvent).toHaveBeenCalledTimes(source === 'new' ? 0 : 1);
+        expect(completeItem).not.toHaveBeenCalled();
+        expect(summaryLines(log)).toEqual([
+          'Harvest summary created=0 processed=0 rss_failed=0 item_failed=0 feed_failed=0 deferred=1 status=attention reasons=deferred',
+        ]);
+      });
+
       it('counts a saved plan that cannot be resumed this run as deferred', async () => {
         const log = vi.spyOn(console, 'log').mockImplementation(() => {});
         okFeed();
