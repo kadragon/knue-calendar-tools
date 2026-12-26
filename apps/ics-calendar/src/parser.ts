@@ -102,6 +102,7 @@ export async function getEventsFromSite(currentYear: number): Promise<Event[]> {
 					return; // continue to next row
 				}
 
+				const fullTitle = title;
 				if (title.length > 45) {
 					title = `${title.substring(0, 42)}...`;
 				}
@@ -145,6 +146,7 @@ export async function getEventsFromSite(currentYear: number): Promise<Event[]> {
 					start: startDate,
 					end: endDate && endDate >= startDate ? endDate : startDate,
 					title,
+					...(title !== fullTitle && { fullTitle }),
 				});
 			});
 		});

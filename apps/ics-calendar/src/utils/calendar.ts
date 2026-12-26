@@ -17,7 +17,7 @@ const createUid = async (
 			event.start.toISOString(),
 			event.end.toISOString(),
 			part,
-			event.title,
+			event.fullTitle ?? event.title,
 		].join("|"),
 	);
 
@@ -45,6 +45,7 @@ export async function createCalendarWithEvents(
 			calendar.createEvent({
 				id: await createUid(event, "start"),
 				stamp: EVENT_STAMP,
+				description: event.fullTitle,
 				start: event.start,
 				end: startEventEnd,
 				summary: `${event.title} 시작 (~${endDateFormat}.)`,
@@ -58,6 +59,7 @@ export async function createCalendarWithEvents(
 			calendar.createEvent({
 				id: await createUid(event, "end"),
 				stamp: EVENT_STAMP,
+				description: event.fullTitle,
 				start: event.end,
 				end: endEventEnd,
 				summary: `${event.title} 종료 (${startDateFormat}.~)`,
@@ -71,6 +73,7 @@ export async function createCalendarWithEvents(
 			calendar.createEvent({
 				id: await createUid(event, "whole"),
 				stamp: EVENT_STAMP,
+				description: event.fullTitle,
 				start: event.start,
 				end: eventEnd,
 				summary: event.title,
