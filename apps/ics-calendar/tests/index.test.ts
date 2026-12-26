@@ -174,42 +174,22 @@ describe("Main Worker Handler", () => {
 			expect(await response.text()).toBe("Not found");
 		});
 
-		it("should handle errors gracefully", async () => {
-			// Mock KV to throw error
-			const errorEnv = {
-				KNUE_CAL_KV: {
-					get: vi.fn().mockRejectedValue(new Error("KV Error")),
-					put: vi.fn(),
-					delete: vi.fn(),
-					list: vi.fn(),
-					getWithMetadata: vi.fn(),
-				},
-			} as Env;
+		it.each([
+			{ reason: new Error("KV Error"), message: "KV Error" },
+			{ reason: "String error", message: "String error" },
+		])("handles a rejected KV read ($message)", async ({ reason, message }) => {
+			vi.spyOn(kvStore, "getWithMetadata").mockRejectedValue(reason);
+			const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+			try {
+				const request = createMockRequest("https://example.com/calendar.ics");
+				const response = await worker.fetch(request, env, ctx);
 
-			const request = createMockRequest("https://example.com/calendar.ics");
-			const response = await worker.fetch(request, errorEnv, ctx);
-
-			expect(response.status).toBe(500);
-			expect(await response.text()).toBe("Internal server error");
-		});
-
-		it("should handle non-Error exceptions gracefully", async () => {
-			// Mock KV to throw non-Error
-			const errorEnv = {
-				KNUE_CAL_KV: {
-					get: vi.fn().mockRejectedValue("String error"),
-					put: vi.fn(),
-					delete: vi.fn(),
-					list: vi.fn(),
-					getWithMetadata: vi.fn(),
-				},
-			} as Env;
-
-			const request = createMockRequest("https://example.com/calendar.ics");
-			const response = await worker.fetch(request, errorEnv, ctx);
-
-			expect(response.status).toBe(500);
-			expect(await response.text()).toBe("Internal server error");
+				expect(response.status).toBe(500);
+				expect(await response.text()).toBe("Internal server error");
+				expect(JSON.parse(errorLog.mock.calls[0][0]).data.error).toBe(message);
+			} finally {
+				errorLog.mockRestore();
+			}
 		});
 	});
 
