@@ -512,7 +512,7 @@ describe('one item through the real modules', () => {
       expect(sentTo(IMAGE_URL)).toHaveLength(1);
     });
 
-    it.each([429, 503])('leaves the post retryable on status %i', async (status) => {
+    it.each([408, 429, 503])('leaves the post retryable on status %i', async (status) => {
       image = () => new Response(null, { status });
 
       await expect(process(item(poster)))
