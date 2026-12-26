@@ -43,6 +43,11 @@ describe('HTML Module', () => {
       expect(htmlToText(html)).toBe('Greek: Ω π');
     });
 
+    // Trace: AC-1, AC-2 — one invalid reference must not interrupt decoding.
+    it.each(['&#1114112;', '&#x110000;'])('preserves out-of-range reference %s', (reference) => {
+      expect(htmlToText(`A ${reference} &#x10FFFF; &amp; &#66;`)).toBe(`A ${reference} \u{10FFFF} & B`);
+    });
+
     it('should handle nbsp entity', () => {
       const html = 'Word&nbsp;with&nbsp;spaces';
       expect(htmlToText(html)).toBe('Word with spaces');

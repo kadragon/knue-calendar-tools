@@ -9,11 +9,10 @@ const ENTITY_MAP: Record<string, string> = {
 
 function decodeEntities(input: string): string {
   return input.replace(/&(#\d+|#x[\da-fA-F]+|[a-zA-Z]+);/g, (match, entity) => {
-    if (entity.startsWith("#x")) {
-      return String.fromCodePoint(parseInt(entity.slice(2), 16));
-    }
     if (entity.startsWith("#")) {
-      return String.fromCodePoint(parseInt(entity.slice(1), 10));
+      const hex = entity.startsWith("#x");
+      const codePoint = parseInt(entity.slice(hex ? 2 : 1), hex ? 16 : 10);
+      return codePoint > 0x10ffff ? match : String.fromCodePoint(codePoint);
     }
     return ENTITY_MAP[entity] ?? match;
   });
