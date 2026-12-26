@@ -127,6 +127,18 @@ describe("getInputTimeRange", () => {
 });
 
 describe("timeRangesOverlap", () => {
+  it("keeps a deadline distinct from an event in progress at that instant", () => {
+    const instant = new Date("2026-04-20T10:00:00+09:00");
+    const deadline = { start: instant, end: instant };
+    const event = {
+      start: new Date("2026-04-20T09:00:00+09:00"),
+      end: new Date("2026-04-20T11:00:00+09:00"),
+    };
+
+    expect(timeRangesOverlap(deadline, event)).toBe(false);
+    expect(timeRangesOverlap(event, deadline)).toBe(false);
+  });
+
   it("returns true for complete overlap", () => {
     const range1 = {
       start: new Date("2025-10-22T09:00:00+09:00"),

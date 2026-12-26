@@ -208,6 +208,14 @@ async function executeItemPlan(
   deadline: number,
 ): Promise<GoogleCalendarEvent[]> {
   const createdEvents = plan.confirmedEvents ??= [];
+  // Trace: AC-1 — Later posts must see confirmed inserts even if the next write fails.
+  const remember = (event: GoogleCalendarEvent) => {
+    if (!existingEvents.some((known) => known.id === event.id)) {
+      existingEvents.push(matchDistantEventByTitle(event, new Date()));
+    }
+  };
+  const previouslyConfirmed = createdEvents.length;
+
   if (plan.events.length > 0) {
     plan.lastAttemptedAt = Date.now();
     await putPendingPlan(env, feedId, itemId, plan);
@@ -216,9 +224,11 @@ async function executeItemPlan(
     if (Date.now() >= deadline) throw new Error("Harvest time budget exhausted");
     const event = plan.events[index];
     const eventId = await stableEventId(feedId, itemId, index);
-    createdEvents.push(await createEvent(env, accessToken, {
+    const created = await createEvent(env, accessToken, {
       eventId, input: withValidPartTimes(event.input), meta: event.meta, attachment: plan.attachment,
-    }));
+    });
+    createdEvents.push(created);
+    remember(created);
     await putPendingPlan(env, feedId, itemId, plan);
   }
 
@@ -233,9 +243,8 @@ async function executeItemPlan(
   });
 
   for (const [index, event] of createdEvents.entries()) {
-    if (!existingEvents.some((known) => known.id === event.id)) {
-      existingEvents.push(matchDistantEventByTitle(event, new Date()));
-    }
+    // Preserve the existing handling of saved events only after successful completion.
+    if (index < previouslyConfirmed) remember(event);
     if (Date.now() >= deadline) continue;
     await sendNotification({
       eventTitle: plan.events[index].input.title,

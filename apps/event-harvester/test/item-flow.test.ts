@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { processNewItem, run, type Env } from '../src/index.js';
 import type { StateStore } from '../src/lib/state.js';
+import type { GoogleCalendarEvent } from '../src/lib/calendar.js';
 import type { ProcessedRecord, RssItem } from '../src/types.js';
 
 // One item through the real modules, observed only at the outbound requests and the state store.
@@ -135,6 +136,34 @@ describe('one item through the real modules', () => {
   });
 
   describe('calendar insert', () => {
+    it('matches a partial insert in the same run but respects a deletion before a failed retry', async () => {
+      const first = { ...item(), id: '71' };
+      const second = { ...extracted, title: 'Second', startTime: '12:00', endTime: '13:00' };
+      const single = answer;
+      insert = (_id, event) => 'summary' in event && event.summary === 'Second'
+        ? new Response(null, { status: 503 })
+        : Response.json(event);
+      answer = (name, prompt) => name === 'announcement_summary'
+        ? single(name, prompt)
+        : { events: [extracted, second] };
+
+      const existing: GoogleCalendarEvent[] = [];
+      await expect(processNewItem(env, FEED_ID, first, 'token', existing, 0.85)).rejects.toThrow();
+      expect(state.plans.has(first.id)).toBe(true);
+      expect(sentTo('https://api.telegram.org/')).toHaveLength(0);
+      answer = single;
+      await processNewItem(env, FEED_ID, item(), 'token', existing, 0.85);
+      expect(state.records.get('70')?.eventId).toBe('duplicate-skip');
+      expect(sentTo(EVENTS_URL)).toHaveLength(2);
+
+      // The next run lists an empty calendar after the first event was deleted.
+      const afterDeletion: GoogleCalendarEvent[] = [];
+      await expect(processNewItem(env, FEED_ID, first, 'token', afterDeletion, 0.85)).rejects.toThrow();
+      await processNewItem(env, FEED_ID, { ...item(), id: '72' }, 'token', afterDeletion, 0.85);
+      expect(state.records.get('72')?.eventId).toMatch(/^[0-9a-f]{64}$/);
+      expect(sentTo(EVENTS_URL)).toHaveLength(4);
+    });
+
     it('sends the whole event with its source properties and attachment', async () => {
       await process(item({ filename: 'plan.pdf', url: 'https://www.knue.ac.kr/plan' }));
 
