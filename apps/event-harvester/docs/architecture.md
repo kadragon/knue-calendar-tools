@@ -36,7 +36,9 @@ the same snapshot as an idempotent retry.
    split, only its start part is timed.
 4. Submit stable IDs derived from the feed, post, and persisted event order.
    Reconcile a duplicate-ID response with the exact event and its private source
-   metadata. Persist confirmed results after each insert.
+   metadata. Persist confirmed results after each insert. On retry, skip unconfirmed
+   events already matched by another post, keeping each original plan index for
+   stable IDs. A listed event with the planned ID still requires conflict reconciliation.
 5. Atomically record completion and clear pending state. Send Telegram notifications
    after completion. Notification delivery is best effort.
 6. Advance the watermark only past handled items. A failed post without a numeric
