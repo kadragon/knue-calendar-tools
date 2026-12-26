@@ -214,7 +214,7 @@ async function executeItemPlan(
       existingEvents.push(matchDistantEventByTitle(event, new Date()));
     }
   };
-  createdEvents.forEach(remember);
+  const previouslyConfirmed = createdEvents.length;
 
   if (plan.events.length > 0) {
     plan.lastAttemptedAt = Date.now();
@@ -243,6 +243,8 @@ async function executeItemPlan(
   });
 
   for (const [index, event] of createdEvents.entries()) {
+    // Preserve the existing handling of saved events only after successful completion.
+    if (index < previouslyConfirmed) remember(event);
     if (Date.now() >= deadline) continue;
     await sendNotification({
       eventTitle: plan.events[index].input.title,

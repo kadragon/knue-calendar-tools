@@ -136,28 +136,32 @@ describe('one item through the real modules', () => {
   });
 
   describe('calendar insert', () => {
-    it('matches the confirmed part of a failed plan against later posts, including on retry', async () => {
+    it('matches a partial insert in the same run but respects a deletion before a failed retry', async () => {
       const first = { ...item(), id: '71' };
       const second = { ...extracted, title: 'Second', startTime: '12:00', endTime: '13:00' };
       const single = answer;
       insert = (_id, event) => 'summary' in event && event.summary === 'Second'
         ? new Response(null, { status: 503 })
         : Response.json(event);
+      answer = (name, prompt) => name === 'announcement_summary'
+        ? single(name, prompt)
+        : { events: [extracted, second] };
 
-      for (const id of ['70', '69']) {
-        const existing: GoogleCalendarEvent[] = [];
-        answer = (name, prompt) => name === 'announcement_summary'
-          ? single(name, prompt)
-          : { events: [extracted, second] };
-        await expect(processNewItem(env, FEED_ID, first, 'token', existing, 0.85)).rejects.toThrow();
-        expect(state.plans.has(first.id)).toBe(true);
-        expect(sentTo('https://api.telegram.org/')).toHaveLength(0);
+      const existing: GoogleCalendarEvent[] = [];
+      await expect(processNewItem(env, FEED_ID, first, 'token', existing, 0.85)).rejects.toThrow();
+      expect(state.plans.has(first.id)).toBe(true);
+      expect(sentTo('https://api.telegram.org/')).toHaveLength(0);
+      answer = single;
+      await processNewItem(env, FEED_ID, item(), 'token', existing, 0.85);
+      expect(state.records.get('70')?.eventId).toBe('duplicate-skip');
+      expect(sentTo(EVENTS_URL)).toHaveLength(2);
 
-        answer = single;
-        await processNewItem(env, FEED_ID, { ...item(), id }, 'token', existing, 0.85);
-        expect(state.records.get(id)?.eventId).toBe('duplicate-skip');
-      }
-      expect(sentTo(EVENTS_URL)).toHaveLength(3);
+      // The next run lists an empty calendar after the first event was deleted.
+      const afterDeletion: GoogleCalendarEvent[] = [];
+      await expect(processNewItem(env, FEED_ID, first, 'token', afterDeletion, 0.85)).rejects.toThrow();
+      await processNewItem(env, FEED_ID, { ...item(), id: '72' }, 'token', afterDeletion, 0.85);
+      expect(state.records.get('72')?.eventId).toMatch(/^[0-9a-f]{64}$/);
+      expect(sentTo(EVENTS_URL)).toHaveLength(4);
     });
 
     it('sends the whole event with its source properties and attachment', async () => {
