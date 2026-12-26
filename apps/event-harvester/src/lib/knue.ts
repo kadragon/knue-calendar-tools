@@ -54,7 +54,8 @@ export async function fetchAttachmentImage(
   });
   if (!response.ok) {
     await response.body?.cancel();
-    if (response.status === 429 || response.status >= 500) {
+    // Trace: AC-1, AC-2 — retry timeouts and temporary failures before recording the post.
+    if (response.status === 408 || response.status === 429 || response.status >= 500) {
       throw new Error(`Announcement image temporarily unavailable (${response.status})`);
     }
     return null;
