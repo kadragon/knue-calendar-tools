@@ -411,6 +411,7 @@ async function runFeed(
     return;
   }
   const maxProcessedId = await getMaxProcessedId(env, feed.id);
+  let sawCoveredItem = false;
   for (const [position, item] of items.entries()) {
     if (pending.has(item.id)) continue;
     const covered = isCovered(item.id, maxProcessedId);
@@ -419,11 +420,14 @@ async function runFeed(
     // every state call throw, still ends the external work.
     try {
       if (covered) {
-        // Trace: AC-1 — an early-exit item must not retain a stale failure streak.
+        // Trace: AC-1 — RSS order can differ from ID order. Keep scanning for new
+        // items, but only clear and count the first covered item as before.
+        if (sawCoveredItem) continue;
+        sawCoveredItem = true;
         await clearItemFailureCount(env, feed.id, item.id);
         alreadyProcessedItems.push(item.id);
         stats.processed += 1;
-        break;
+        continue;
       }
 
       if (!isWithinLastWeek(item.pubDate)) {
@@ -478,8 +482,7 @@ async function runFeed(
       // than at the gateway being down.
       const cause = error instanceof AiResponseParseError ? "unusable AI response" : "error";
       recordItemError(stats, error, `Failed to process item ${item.id} (feed=${feed.id}) — ${cause}`);
-      // The stored watermark already covers this item and every item below it.
-      if (covered) break;
+      if (covered) continue;
       if (error instanceof AiResponseParseError && await reachedFailureLimit(env, feed.id, item.id)) {
         watermark.handled(item.id);
       } else {
