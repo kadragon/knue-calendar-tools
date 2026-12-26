@@ -139,9 +139,13 @@ export async function getEventsFromSite(currentYear: number): Promise<Event[]> {
 
 				const startDate = toCalendarDate(startIso);
 				if (!startDate) return;
-				const endDate = toCalendarDate(endIso) ?? startDate;
+				const endDate = toCalendarDate(endIso);
 
-				events.push({ start: startDate, end: endDate, title });
+				events.push({
+					start: startDate,
+					end: endDate && endDate >= startDate ? endDate : startDate,
+					title,
+				});
 			});
 		});
 
