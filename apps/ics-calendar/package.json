@@ -23,19 +23,19 @@
 	"license": "ISC",
 	"dependencies": {
 		"cheerio": "^1.2.0",
-		"ical-generator": "^11.1.4"
+		"ical-generator": "^11.1.5"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "^2.6.11",
+		"@biomejs/biome": "^2.6.12",
 		"@cloudflare/workers-types": "^5.20261110.1",
 		"@types/node": "^26.6.12",
 		"@vitest/coverage-v8": "^5.1.2",
 		"@vitest/ui": "^5.0.1",
 		"husky": "^9.1.7",
 		"jsdom": "^31.3.0",
-		"typescript": "^7.0.2",
+		"typescript": "^7.1.2",
 		"vitest": "^5.0.1",
-		"wrangler": "^4.175.0"
+		"wrangler": "^4.177.0"
 	},
 	"overrides": {
 		"cheerio-select": {
