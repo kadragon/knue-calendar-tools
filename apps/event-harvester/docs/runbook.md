@@ -1,7 +1,7 @@
 # Harvester Runbook
 
-Run commands from `apps/event-harvester`. Use Node.js 22 or newer and the Wrangler
-installed by `npm ci`. The staging environment has a separate Worker and Durable
+Run commands from `apps/event-harvester`. Use Node.js 22.19.0 or newer and
+the Cloudflare CLI (`cf`) installed by `npm ci`. The staging environment has a separate Worker and Durable
 Object with its schedule disabled. The production Worker runs every 15 minutes.
 
 ## Settings
@@ -19,20 +19,28 @@ Object with its schedule disabled. The production Worker runs every 15 minutes.
 
 Configure the OpenAI API key as BYOK in AI Gateway. Set credentials as Worker
 secrets in the intended environment and use separate test credentials and a
-separate Google Calendar for staging. A protected JSON file or standard input
-can be passed to `npx wrangler secret bulk --env staging`.
+separate Google Calendar for staging. For example, run
+`npm exec -- cf workers secrets update AI_GATEWAY_TOKEN --worker knue-event-harvester-staging`
+and enter the staging value at the prompt.
 
 ## Local and staging verification
 
 Run `npm run test:coverage` for local scheduled runs with stubbed services. For a
-manual local run, supply test settings in an ignored `.dev.vars`, initialize the
-local Durable Object using the import endpoint, then run
-`npm run dev -- --test-scheduled`. Wrangler exposes a local handler at
-`/cdn-cgi/local/scheduled`.
+manual local run, supply test settings in an ignored `.dev.vars` and start
+`npm run dev` (or `npm run dev -- --mode staging` with `.dev.vars.staging`).
+Initialize the local Durable Object using the import endpoint, then invoke
+the scheduled handler with `curl --fail-with-body http://localhost:8787/cdn-cgi/local/scheduled`.
+The handler requires test credentials and an initialized snapshot. Use the
+port printed at startup if 8787 is busy.
 
-For staging, use `npm run deploy -- --env staging` after configuring the staging
-settings. Initialize the staging state, then set the staging cron expression in
-`wrangler.jsonc` and deploy staging again. Confirm one scheduled run with the
+Run `npm run build` and `npm run build:staging` to check both configurations
+without uploading either Worker. The staging dry run must name
+`knue-event-harvester-staging` as the owner of `HARVEST_STATE`.
+
+For staging, use `npm run deploy -- --mode staging` after configuring the staging
+settings. Initialize the staging state, then set the staging branch of `triggers` in
+`cloudflare.config.ts` to a list with one `triggers.scheduled({ schedule: "*/15 * * * *" })`
+entry and deploy staging again. Confirm one scheduled run with the
 test calendar, including a bulletin with an image. Restore the staging schedule
 to an empty list when the check is complete.
 
@@ -57,7 +65,7 @@ legacy database. The bootstrap snapshot was:
 ```
 
 For staging or recovery with a new Durable Object, deploy the target environment
-with its cron list temporarily set to `[]`. Enable `workers_dev` temporarily if
+with its cron list temporarily set to `[]`. Enable `workersDev` temporarily if
 needed and set a unique `STATE_IMPORT_TOKEN` secret. Select the watermark for the
 intended environment. An isolated staging calendar can use empty `records`,
 `watermarks`, and `failures` arrays. For recovery, use the latest confirmed
@@ -76,10 +84,10 @@ curl --fail-with-body --header @data/import.headers "$worker_url/__migration/sta
 ```
 
 Compare the returned counts with the snapshot. Remove the import token and
-restore the environment's intended `workers_dev` setting. Before enabling a
+restore the environment's intended `workersDev` setting. Before enabling a
 replacement production schedule, stop the previous scheduler and wait for its
-last run to finish. Restore the production cron list to `["*/15 * * * *"]` and
-deploy production explicitly with `npm run deploy -- --env ""`.
+last run to finish. Restore the production schedule to `*/15 * * * *` and
+deploy production explicitly with `npm run deploy`.
 Confirm the actual trigger and first scheduled run in Cloudflare, check Calendar
 and Telegram output, and verify the ICS subscription and status route.
 

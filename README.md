@@ -9,6 +9,6 @@
 
 학사일정은 ICS 요청이 들어오면 캐시 상태에 따라 갱신합니다. 공지사항 수집기는 운영 환경에서 15분마다 실행되며, 스테이징에서는 자동 실행되지 않습니다.
 
-각 앱은 `package-lock.json`, Wrangler 설정, CI 워크플로를 따로 관리합니다. CI와 같은 Node.js 22 환경에서 작업할 앱의 디렉터리로 이동한 뒤 `npm ci`로 의존성을 설치하고 `npm test`로 테스트를 실행합니다.
+각 앱은 `package-lock.json`, `cloudflare.config.ts`, CI 워크플로를 따로 관리합니다. Node.js 22.19.0 이상에서 작업할 앱의 디렉터리로 이동한 뒤 `npm ci`로 의존성을 설치합니다. `npm test`로 테스트를 실행하고 `npm run build`로 배포 없이 빌드를 검증합니다. 두 앱의 npm 스크립트는 각 앱에 설치된 Cloudflare CLI(`cf`)를 사용합니다.
 
 스테이징 설정, 스냅샷 가져오기, 운영 전환 절차는 [수집기 운영 가이드](apps/event-harvester/docs/runbook.md)를 참고하세요. 두 앱을 Cloudflare Workers로 이전한 배경은 [이전 설계 문서](docs/design/knue-calendar-workers.md)에 정리했습니다.

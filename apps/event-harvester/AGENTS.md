@@ -32,7 +32,7 @@ Read `docs/delegation.md` for context manifests. All triggers are objective.
 | First edit in `src/` or `test/` this session | `Explore` subagent | sonnet | Mandatory |
 | Change touches `src/lib/state.ts` | `feature-dev:code-explorer` | sonnet | Mandatory |
 | Change touches `src/lib/calendar.ts` | `feature-dev:code-explorer` | sonnet | Mandatory |
-| Change touches `wrangler.jsonc` or a workflow | `Explore` subagent | sonnet | Mandatory |
+| Change touches `cloudflare.config.ts`, `vite.config.mts` or a workflow | `Explore` subagent | sonnet | Mandatory |
 | Change touches ≥3 files across `src/` | `Plan` subagent | sonnet | Mandatory before edits |
 | Same failure 2× | `codex:rescue` | — | Escalation |
 | Post-implementation (always) | `feature-dev:code-reviewer` | sonnet | Mandatory |

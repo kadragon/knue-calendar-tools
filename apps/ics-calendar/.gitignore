@@ -150,3 +150,4 @@ dev-debug.log
 .github/instructions/
 
 .wrangler
+.cloudflare/

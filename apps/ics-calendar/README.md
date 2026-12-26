@@ -19,7 +19,7 @@ A robust Cloudflare Worker that automatically parses the academic calendar from 
 
 ### Prerequisites
 
-- Node.js 22 (as used in CI) and npm
+- Node.js 22.19.0 or newer and npm
 - Cloudflare account with Workers enabled
 - Basic familiarity with Cloudflare Workers and KV
 
@@ -33,16 +33,11 @@ A robust Cloudflare Worker that automatically parses the academic calendar from 
    npm ci
    ```
 
-2. **Configure Cloudflare KV:**
-   - Create a KV namespace in your Cloudflare dashboard
-   - Update `wrangler.toml` with your namespace details:
-
-   ```toml
-   [[kv_namespaces]]
-   binding = "KNUE_CAL_KV"
-   id = "YOUR_KV_NAMESPACE_ID"
-   preview_id = "YOUR_PREVIEW_KV_NAMESPACE_ID"
-   ```
+2. **Verify the KV binding and build**
+   - `cloudflare.config.ts` binds `KNUE_CAL_KV` to the existing namespace.
+     For a separate installation, set your own namespace ID in `bindings.kv({ id: "YOUR_KV_NAMESPACE_ID" })`.
+   - Run `npm run build` for a deployment dry run using the project-local Cloudflare CLI.
+     Check the Worker name and KV ID before deploying.
 
 3. **Deploy:**
 
