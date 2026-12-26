@@ -164,6 +164,35 @@ describe('one item through the real modules', () => {
       expect(sentTo(EVENTS_URL)).toHaveLength(4);
     });
 
+    // Trace: AC-1, AC-2
+    it.each([
+      ['deleted', '2026-04-20', false, true],
+      ['still listed', '2026-04-20', true, false],
+      ['outside the listing window', '2027-05-01', false, false],
+    ] as const)('handles a successful retry when the first event is %s', async (_, date, listed, replace) => {
+      const first = { ...extracted, startDate: date, endDate: date };
+      const second = { ...extracted, title: 'Second', startTime: '12:00', endTime: '13:00' };
+      const summary = answer;
+      let events: Record<string, unknown>[] = [first, second];
+      answer = (name, prompt) => name === 'announcement_summary' ? summary(name, prompt) : { events };
+      const existing: GoogleCalendarEvent[] = [];
+      insert = (_id, event) => 'summary' in event && event.summary === 'Second'
+        ? new Response(null, { status: 503 })
+        : Response.json(event);
+      const attempt = (id: string) => processNewItem(env, FEED_ID, { ...item(), id }, 'token', existing, 0.85);
+      await expect(attempt('71')).rejects.toThrow('503');
+
+      if (!listed) existing.length = 0;
+      insert = (_id, event) => Response.json(event);
+      expect(await attempt('71')).toHaveLength(2);
+      const alerts = sentTo('https://api.telegram.org/').map(({ init }) => JSON.parse(init.body as string).text);
+      expect(alerts.at(-1)).toContain('Second');
+      expect(alerts).toHaveLength(replace ? 1 : 2);
+      events = [first];
+      expect(await attempt('72')).toHaveLength(replace ? 1 : 0);
+      expect(sentTo(EVENTS_URL)).toHaveLength(replace ? 4 : 3);
+    });
+
     // Trace: AC-1
     it('finishes a saved plan without duplicating another post that succeeded meanwhile', async () => {
       await useServiceAccount();

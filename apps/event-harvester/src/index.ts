@@ -211,6 +211,20 @@ async function stableEventId(feedId: string, itemId: string, index: number): Pro
   return Buffer.from(digest).toString("hex");
 }
 
+function calendarWindow(env: Env, now: Date) {
+  const lookbackDays = Number.parseInt(env.LOOKBACK_DAYS ?? "60", 10);
+  return {
+    start: now.getTime() - lookbackDays * DAY_MS,
+    end: now.getTime() + DUPLICATE_LOOKAHEAD_DAYS * DAY_MS,
+  };
+}
+
+type CalendarWindow = ReturnType<typeof calendarWindow>;
+
+function eventTime(value: GoogleCalendarEvent['start']): number {
+  return Date.parse(value?.dateTime ?? `${value?.date}T00:00:00+09:00`);
+}
+
 async function executeItemPlan(
   env: Env,
   feedId: string,
@@ -219,6 +233,7 @@ async function executeItemPlan(
   accessToken: string,
   existingEvents: GoogleCalendarEvent[],
   deadline: number,
+  window: CalendarWindow,
   retryThreshold?: number,
 ): Promise<GoogleCalendarEvent[]> {
   const createdEvents = plan.confirmedEvents ??= [];
@@ -277,8 +292,14 @@ async function executeItemPlan(
   });
 
   for (const [index, event] of createdEvents.entries()) {
-    // Preserve the existing handling of saved events only after successful completion.
-    if (index < previouslyConfirmed) remember(event);
+    // Trace: AC-1, AC-2 — Only the listed interval can tell us a saved event disappeared.
+    if (index < previouslyConfirmed) {
+      if (eventTime(event.start) < window.end && eventTime(event.end) > window.start) {
+        if (!existingEvents.some((known) => known.id === event.id)) continue;
+      } else {
+        remember(event);
+      }
+    }
     if (Date.now() >= deadline) continue;
     await sendNotification({
       eventTitle: confirmedInputs[index].input.title,
@@ -297,19 +318,19 @@ export async function processNewItem(
   existingEvents: GoogleCalendarEvent[],
   similarityThreshold: number,
   deadline = Date.now() + MAX_HARVEST_MS,
+  window = calendarWindow(env, new Date()),
 ): Promise<GoogleCalendarEvent[]> {
   const saved = await getPendingPlan<PendingPlan>(env, feedId, item.id);
   const plan = saved ?? await prepareItemPlan(env, feedId, item, existingEvents, similarityThreshold);
   return executeItemPlan(
-    env, feedId, item.id, plan, accessToken, existingEvents, deadline, saved ? similarityThreshold : undefined,
+    env, feedId, item.id, plan, accessToken, existingEvents, deadline, window, saved ? similarityThreshold : undefined,
   );
 }
 
 // Short summaries of different posts can read alike. A distant event is matched by title alone, so
 // that a different event at the same time is still added.
 function matchDistantEventByTitle(event: GoogleCalendarEvent, now: Date): GoogleCalendarEvent {
-  const start = event.start?.dateTime ?? `${event.start?.date}T00:00:00+09:00`;
-  const distant = Date.parse(start) >= now.getTime() + DESCRIPTION_MATCH_DAYS * DAY_MS;
+  const distant = eventTime(event.start) >= now.getTime() + DESCRIPTION_MATCH_DAYS * DAY_MS;
   return distant ? { ...event, description: undefined } : event;
 }
 
@@ -319,14 +340,12 @@ export async function run(
 ): Promise<HarvestStats> {
   const budget = { remaining: MAX_ITEMS_PER_RUN, deadline: Date.now() + MAX_HARVEST_MS };
   const accessToken = await obtainAccessToken(env);
-  const lookbackDays = Number.parseInt(env.LOOKBACK_DAYS ?? "60", 10);
   const now = new Date();
-  const start = new Date(now.getTime() - lookbackDays * DAY_MS);
-  const end = new Date(now.getTime() + DUPLICATE_LOOKAHEAD_DAYS * DAY_MS);
+  const window = calendarWindow(env, now);
   const [listed, similarityThreshold] = await Promise.all([
     listEvents(env, accessToken, {
-      timeMin: start.toISOString(),
-      timeMax: end.toISOString(),
+      timeMin: new Date(window.start).toISOString(),
+      timeMax: new Date(window.end).toISOString(),
     }),
     Promise.resolve(Number.parseFloat(env.SIMILARITY_THRESHOLD ?? "0.85")),
   ]);
@@ -338,7 +357,7 @@ export async function run(
     // Trace: AC-1 — Keep completed work visible even when a later state call fails.
     const stats = { ...EMPTY_STATS };
     try {
-      await runFeed(env, feed, accessToken, existing, similarityThreshold, budget, stats);
+      await runFeed(env, feed, accessToken, existing, similarityThreshold, budget, stats, window);
     } catch (error) {
       console.error(`Failed to process feed ${feed.id} (${feed.url})`, error);
       stats.feedFailed += 1;
@@ -374,6 +393,7 @@ async function runFeed(
   similarityThreshold: number,
   budget: HarvestBudget,
   stats: HarvestStats,
+  window: CalendarWindow,
 ): Promise<void> {
   const skippedItems: string[] = [];
   const alreadyProcessedItems: string[] = [];
@@ -391,7 +411,7 @@ async function runFeed(
     }
     try {
       const result = await executeItemPlan(
-        env, feed.id, nttNo, plan, accessToken, existing, budget.deadline, similarityThreshold,
+        env, feed.id, nttNo, plan, accessToken, existing, budget.deadline, window, similarityThreshold,
       );
       stats.processed += 1;
       stats.created += result.length;
@@ -471,7 +491,7 @@ async function runFeed(
       }
 
       const results = await processNewItem(
-        env, feed.id, item, accessToken, existing, similarityThreshold, budget.deadline,
+        env, feed.id, item, accessToken, existing, similarityThreshold, budget.deadline, window,
       );
       stats.processed += 1;
       stats.created += results.length;
