@@ -41,8 +41,18 @@ For staging, use `npm run deploy -- --mode staging` after configuring the stagin
 settings. Initialize the staging state, then set the staging branch of `triggers` in
 `cloudflare.config.ts` to a list with one `triggers.scheduled({ schedule: "*/15 * * * *" })`
 entry and deploy staging again. Confirm one scheduled run with the
-test calendar, including a bulletin with an image. Restore the staging schedule
-to an empty list when the check is complete.
+test calendar, including a bulletin with an image. After the check, remove the live staging cron
+as described below and restore the staging branch of `triggers` to `[]`.
+
+## Stopping a schedule
+
+With cf 1.4.0, `triggers: []` skips the schedule update. A redeploy with this
+setting leaves any existing cron running. Before recovery, rollback or ending
+a staging check, select the exact Worker in the Cloudflare dashboard
+(`knue-event-harvester-staging` for staging, `knue-event-harvester` for production).
+Under Settings → Triggers → Cron Triggers, remove its schedule. Confirm the list is
+empty, allow the change to propagate and wait for any active run to finish.
+Keep that mode's `triggers` empty in the config until ready to resume.
 
 ## Reading the end-of-run log
 
@@ -64,8 +74,9 @@ legacy database. The bootstrap snapshot was:
 {"version":1,"records":[],"watermarks":[{"feedId":"bbs28","id":84558}],"failures":[]}
 ```
 
-For staging or recovery with a new Durable Object, deploy the target environment
-with its cron list temporarily set to `[]`. Enable `workersDev` temporarily if
+For staging or recovery with a new Durable Object, follow
+[Stopping a schedule](#stopping-a-schedule) before deploying the target
+environment with its trigger list temporarily set to `[]`. Enable `workersDev` temporarily if
 needed and set a unique `STATE_IMPORT_TOKEN` secret. Select the watermark for the
 intended environment. An isolated staging calendar can use empty `records`,
 `watermarks`, and `failures` arrays. For recovery, use the latest confirmed
@@ -91,7 +102,7 @@ deploy production explicitly with `npm run deploy`.
 Confirm the actual trigger and first scheduled run in Cloudflare, check Calendar
 and Telegram output, and verify the ICS subscription and status route.
 
-For rollback, disable the new Worker schedule and wait for any current execution.
+For rollback, follow [Stopping a schedule](#stopping-a-schedule).
 Reconcile Calendar events and processed state before restarting the legacy cron.
 A code rollback leaves Durable Object state and already created calendar events
 in place.
