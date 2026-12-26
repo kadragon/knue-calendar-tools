@@ -1,6 +1,7 @@
-import * as cheerio from "cheerio";
+import { parse } from "parse5";
 import { HOLIDAYS, PARSER_CONFIG, REQUEST_CONFIG } from "./constants";
 import type { Event } from "./types";
+import { findAll, hasClass, textContent } from "./utils/html";
 import { log } from "./utils/logger";
 
 /**
@@ -63,34 +64,37 @@ export async function getEventsFromSite(currentYear: number): Promise<Event[]> {
 		const html = await res.text();
 
 		const events: Event[] = [];
-		const $ = cheerio.load(html);
+		const allTables = findAll(parse(html), "table");
 
-		if ($(PARSER_CONFIG.yearTableSelector).length === 0) {
+		if (!allTables.some((t) => hasClass(t, PARSER_CONFIG.yearTableClass))) {
 			throw new Error("No year table found in the page");
 		}
 
 		// Find all tables in the page (exclude calendar UI table)
-		const tables = $("table").not(PARSER_CONFIG.excludedTableSelector);
+		const tables = allTables.filter(
+			(t) => !hasClass(t, PARSER_CONFIG.excludedTableClass),
+		);
 
 		// Iterate through all tables and extract rows
-		tables.each((_tableIndex, tableElement) => {
-			const $table = $(tableElement);
-			const rows = $table.find("tbody tr");
+		tables.forEach((table) => {
+			// A set, because a nested table puts its rows under more than one tbody
+			const rows = new Set(
+				findAll(table, "tbody").flatMap((body) => findAll(body, "tr")),
+			);
 
-			rows.each((_rowIndex, rowElement) => {
-				const $row = $(rowElement);
-				const $tds = $row.find("td");
+			rows.forEach((row) => {
+				const cells = findAll(row, "td");
 
-				if ($tds.length < 2) return; // continue to next row
+				if (cells.length < 2) return; // continue to next row
 
 				// Extract date range from first column (e.g., "02 . 28 - 03 . 01")
-				const dateRangeText = $tds.eq(0).text().trim();
+				const dateRangeText = textContent(cells[0]).trim();
 				if (!dateRangeText) {
 					return; // continue to next row
 				}
 
 				// Extract event title from second column (safely handles links, badges, icons, etc.)
-				let title = $tds.eq(1).text().trim();
+				let title = textContent(cells[1]).trim();
 
 				// Clean up title for ICS compatibility
 				title = title
@@ -131,7 +135,7 @@ export async function getEventsFromSite(currentYear: number): Promise<Event[]> {
 				// A range from January or February into March or later crosses academic years,
 				// so parseDate puts its end a year too early or its start a year too late
 				if (endIso.slice(0, 4) < startIso.slice(0, 4)) {
-					if ($table.is(PARSER_CONFIG.monthTableSelector)) {
+					if (hasClass(table, PARSER_CONFIG.monthTableClass)) {
 						startIso = parseDate(startText, currentYear - 1) ?? startIso;
 					} else {
 						endIso = parseDate(endText, currentYear + 1) ?? endIso;
