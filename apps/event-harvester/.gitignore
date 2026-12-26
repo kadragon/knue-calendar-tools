@@ -4,6 +4,7 @@ node_modules/
 # Build artifacts
 dist/
 .wrangler/
+.cloudflare/
 
 # Local runtime data
 data/

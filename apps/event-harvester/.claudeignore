@@ -1,6 +1,7 @@
 # Build outputs and dependencies
 node_modules/
 dist/
+.cloudflare/
 coverage/
 
 # Runtime data

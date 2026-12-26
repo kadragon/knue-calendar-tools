@@ -38,7 +38,7 @@ jobs:
       - name: Type Check
         run: npm run typecheck
 
-      - name: Build
+      - name: Production dry run (cf)
         run: npm run build
 
       - name: Test
