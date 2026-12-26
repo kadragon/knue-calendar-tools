@@ -6,17 +6,13 @@ const MAX_ACTION_ITEMS = 2;
 const LINKS_HEADING = "관련 링크:\n";
 
 export function normalizeDate(pubDate: string): string {
-  if (!pubDate) {
-    const today = new Date();
-    return today.toISOString().slice(0, 10);
-  }
-  if (/^\d{4}-\d{2}-\d{2}$/.test(pubDate)) return pubDate;
   const parsed = new Date(pubDate);
-  if (Number.isNaN(parsed.getTime())) {
-    const today = new Date();
-    return today.toISOString().slice(0, 10);
+  if (Number.isFinite(parsed.getTime())) {
+    const normalized = parsed.toISOString().slice(0, 10);
+    // Trace: AC-10 — Date can roll an impossible ISO date into the next month.
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(pubDate) || normalized === pubDate) return normalized;
   }
-  return parsed.toISOString().slice(0, 10);
+  return new Date().toISOString().slice(0, 10);
 }
 
 export function isWithinLastWeek(pubDate: string): boolean {
