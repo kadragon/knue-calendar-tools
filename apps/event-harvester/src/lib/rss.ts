@@ -47,7 +47,11 @@ function extractId(item: Omit<RssItem, "id">): string {
 
 export function parseRss(xml: string): RssItem[] {
   const doc = parseXmlDocument(xml);
-  const items = Array.from(doc.getElementsByTagName("item"));
+  // Trace: AC-1 — A maintenance page must not count as a successfully read empty feed.
+  const root = doc.documentElement;
+  const channel = root?.getElementsByTagName("channel")[0];
+  if (root?.tagName !== "rss" || !channel) throw new Error("Expected an RSS feed with a channel");
+  const items = Array.from(channel.getElementsByTagName("item"));
 
   return items.map((item) => {
     const title = textContent(item.getElementsByTagName("title")[0]);

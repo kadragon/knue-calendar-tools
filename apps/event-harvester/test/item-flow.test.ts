@@ -528,6 +528,23 @@ describe('one item through the real modules', () => {
     expect(await run(env, [feed])).toMatchObject({ processed: 2, created: 2, itemFailed: 0 });
   });
 
+  // Trace: AC-1
+  it('holds the watermark when a resumed plan succeeds but the feed returns a maintenance page', async () => {
+    await useServiceAccount();
+    lookup = () => Response.json({ items: [] });
+    insert = () => new Response(null, { status: 503 });
+    await expect(process(item())).rejects.toThrow('Google Calendar create error 503');
+
+    insert = (id) => Response.json({ id });
+    image = () => new Response('<html><body>Maintenance</body></html>');
+    const advance = vi.spyOn(state.store, 'updateMaxProcessedId');
+
+    const stats = await run(env, [feed]);
+
+    expect(stats).toMatchObject({ created: 1, processed: 1, rssFailed: 1 });
+    expect(advance).not.toHaveBeenCalled();
+  });
+
   it('requests the feed as the harvester and reports a failed one', async () => {
     await useServiceAccount();
     lookup = () => Response.json({ items: [] });

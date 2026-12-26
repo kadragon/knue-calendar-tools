@@ -85,6 +85,10 @@ describe("parseRss", () => {
     expect(result[1].id).toBe("222");
   });
 
+  it("rejects a feed missing its channel", () => {
+    expect(() => parseRss("<rss/>")).toThrow("RSS");
+  });
+
   it("should handle empty RSS", () => {
     const rss = `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0">
