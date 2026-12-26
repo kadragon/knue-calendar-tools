@@ -2,6 +2,7 @@ import { AiResponseParseError, extractTextFromImage, generateEventInfos, generat
 import {
   obtainAccessToken,
   listEvents,
+  isEventDeleted,
   createEvent,
   eventUrl,
   type CalendarEnv,
@@ -292,10 +293,11 @@ async function executeItemPlan(
   });
 
   for (const [index, event] of createdEvents.entries()) {
-    // Trace: AC-1, AC-2 — Only the listed interval can tell us a saved event disappeared.
-    if (index < previouslyConfirmed) {
+    // Trace: AC-1, AC-2 — Never restore stale dates to the list. Check the ID before dropping an alert.
+    if (index < previouslyConfirmed && !existingEvents.some((known) => known.id === event.id)) {
       if (eventTime(event.start) < window.end && eventTime(event.end) > window.start) {
-        if (!existingEvents.some((known) => known.id === event.id)) continue;
+        const remaining = deadline - Date.now();
+        if (remaining <= 0 || await isEventDeleted(env, accessToken, event.id, remaining)) continue;
       } else {
         remember(event);
       }
