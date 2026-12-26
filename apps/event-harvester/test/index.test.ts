@@ -83,6 +83,19 @@ describe('index.ts Core Functions', () => {
       expect(isWithinLastWeek('not-a-date')).toBe(true);
     });
 
+    it.each(['0000-00-00', '2025-02-29'])('AC-10: should admit impossible date %s', (date) => {
+      vi.setSystemTime(new Date('2025-10-28'));
+      expect(isWithinLastWeek(date)).toBe(true);
+      expect(normalizeDate(date)).toBe('2025-10-28');
+    });
+
+    it('should keep a valid leap day and include the 30-day future boundary', () => {
+      vi.setSystemTime(new Date('2025-10-28'));
+      expect(isWithinLastWeek('2024-02-29')).toBe(false);
+      expect(isWithinLastWeek('2025-11-27')).toBe(true);
+      expect(isWithinLastWeek('2025-11-28')).toBe(false);
+    });
+
     it('should correctly handle edge case: exactly 7 days ago', () => {
       vi.setSystemTime(new Date('2025-10-28'));
       const sevenDaysAgo = '2025-10-21';
