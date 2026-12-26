@@ -223,11 +223,12 @@ export async function isEventDeleted(
 export async function createEvent(
   env: CalendarEnv,
   token: string,
-  { eventId, input, meta, attachment }: {
+  { eventId, input, meta, attachment, deadline = Infinity }: {
     eventId: string;
     input: CalendarEventInput;
     meta: ProcessedRecord;
     attachment?: GoogleCalendarAttachment;
+    deadline?: number;
   },
 ): Promise<GoogleCalendarEvent> {
   const startDate = input.startDate;
@@ -279,18 +280,7 @@ export async function createEvent(
     url.searchParams.set("supportsAttachments", "true");
   }
 
-  const signal = AbortSignal.timeout(CALENDAR_TIMEOUT_MS);
-  const response = await fetch(url.toString(), {
-    method: "POST",
-    signal,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(body),
-  });
-
-  if (response.status === 409) {
+  const lookupOwnedEvent = async (signal: AbortSignal): Promise<GoogleCalendarEvent> => {
     url.pathname += `/${encodeURIComponent(eventId)}`;
     url.search = "";
     const existing = await fetch(url.toString(), {
@@ -306,15 +296,41 @@ export async function createEvent(
       throw new Error("Google Calendar event ownership mismatch");
     }
     return { ...event, recovered: true };
+  };
+
+  const signal = AbortSignal.timeout(CALENDAR_TIMEOUT_MS);
+  const payload = JSON.stringify(body);
+  let response: Response;
+  let event: GoogleCalendarEvent | undefined;
+  try {
+    response = await fetch(url.toString(), {
+      method: "POST",
+      signal,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: payload,
+    });
+    if (response.ok) event = await response.json() as GoogleCalendarEvent;
+  } catch (error) {
+    // Trace: AC-1, AC-2 — A lost response can hide a committed insert from the next post.
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw error;
+    try {
+      return await lookupOwnedEvent(AbortSignal.timeout(Math.min(remaining, CALENDAR_TIMEOUT_MS)));
+    } catch {
+      throw error;
+    }
   }
 
+  if (response.status === 409) return lookupOwnedEvent(signal);
   if (!response.ok) {
     const errorText = await response.text();
     console.error("Failed to create calendar event", response.status, errorText);
     throw new Error(`Google Calendar create error ${response.status}`);
   }
 
-  const event = await response.json() as GoogleCalendarEvent;
   if (event?.id !== eventId) {
     throw new Error("Google Calendar event ID mismatch");
   }

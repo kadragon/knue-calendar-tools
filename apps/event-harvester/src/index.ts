@@ -274,7 +274,7 @@ async function executeItemPlan(
       continue;
     }
     const created = await createEvent(env, accessToken, {
-      eventId, input, meta: event.meta, attachment: plan.attachment,
+      eventId, input, meta: event.meta, attachment: plan.attachment, deadline,
     });
     confirmedInputs.push(event);
     createdEvents.push(created);
