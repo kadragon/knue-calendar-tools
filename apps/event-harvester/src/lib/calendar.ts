@@ -311,6 +311,11 @@ export async function createEvent(
       },
       body: payload,
     });
+    // Trace: AC-1 — The gateway can fail after Calendar commits the insert.
+    if (response.status === 502 || response.status === 504) {
+      await response.body?.cancel();
+      throw new Error(`Google Calendar create error ${response.status}`);
+    }
     if (response.ok) event = await response.json() as GoogleCalendarEvent;
   } catch (error) {
     // Trace: AC-1, AC-2 — A lost response can hide a committed insert from the next post.

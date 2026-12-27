@@ -157,6 +157,39 @@ describe('one item through the real modules', () => {
       expect(sentTo('https://api.telegram.org/')).toHaveLength(1);
     });
 
+    it.each([502, 504])('checks a committed insert behind HTTP %i before the next post', async (status) => {
+      await useServiceAccount();
+      const saved = new Map<string, object>();
+      lookup = (id) => Response.json(saved.get(id) ?? { items: [] });
+      image = () => new Response(`<rss><channel>${['71', '70'].map((id) =>
+        `<item><title>Workshop</title><link>https://example.test/?nttNo=${id}</link></item>`,
+      ).join('')}</channel></rss>`);
+      insert = (id, event) => {
+        saved.set(id, event);
+        return saved.size === 1 ? new Response(null, { status }) : Response.json(event);
+      };
+
+      const stats = await run(env, [feed]);
+
+      expect(saved.size).toBe(1);
+      expect(stats).toMatchObject({ processed: 2, created: 1, itemFailed: 0 });
+      expect(state.records.get('70')?.eventId).toBe('duplicate-skip');
+      expect(state.plans.size).toBe(0);
+      expect(sentTo('https://api.telegram.org/')).toHaveLength(1);
+    });
+
+    it('retains the plan and gateway error when the insert cannot be confirmed', async () => {
+      insert = () => new Response('Gateway timeout', { status: 504 });
+      lookup = () => new Response(null, { status: 404 });
+
+      await expect(process(item())).rejects.toThrow('Google Calendar create error 504');
+
+      expect(sentTo(EVENTS_URL)).toHaveLength(2);
+      expect(state.plans.has('70')).toBe(true);
+      expect(state.records.size).toBe(0);
+      expect(sentTo('https://api.telegram.org/')).toHaveLength(0);
+    });
+
     it.each(['foreign', 'missing', 'expired'])('keeps an unconfirmed insert retryable (%s)', async (scenario) => {
       const error = new TypeError('Connection lost');
       insert = () => {
