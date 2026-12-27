@@ -32,7 +32,7 @@ import {
   type StateEnv,
 } from "./lib/state.js";
 import { isCovered, WatermarkTracker } from "./lib/watermark.js";
-import { isWithinLastWeek, buildDescription, splitLongEvent, withValidPartTimes } from "./lib/transforms.js";
+import { isWithinLastWeek, buildDescription, koreanDate, splitLongEvent, withValidPartTimes } from "./lib/transforms.js";
 import type {
   CalendarEventInput,
   FeedSource,
@@ -244,6 +244,21 @@ function eventTime(value: GoogleCalendarEvent['start']): number {
   return Date.parse(value?.dateTime ?? `${value?.date}T00:00:00+09:00`);
 }
 
+// Trace: AC-1 — A legacy plan can prove the year of a short label by its
+// companion's date and reciprocal title, even if that part was already skipped.
+function restoreSplitDate({ input, meta }: PreparedEvent, events: PreparedEvent[]): CalendarEventInput {
+  if (input.splitOtherDate) return input;
+  const match = /^(.*) \((?:~(\d{2}-\d{2})|(\d{2}-\d{2})~)\)$/s.exec(input.title);
+  if (!match) return input;
+  const [, title, end, start] = match;
+  const companion = end ? `${title} (${input.startDate}~)` : `${title} (~${input.startDate})`;
+  const year = koreanDate(new Date(meta.processedAt)).slice(0, 4);
+  const splitOtherDate = `${year}-${end ?? start}`;
+  const paired = events.some(({ input: part }) =>
+    part.title === companion && part.startDate === splitOtherDate);
+  return paired ? { ...input, splitOtherDate } : input;
+}
+
 async function executeItemPlan(
   env: Env,
   feedId: string,
@@ -283,7 +298,7 @@ async function executeItemPlan(
     }
     if (Date.now() >= deadline) throw new HarvestDeadlineError("Harvest time budget exhausted");
     const eventId = await stableEventId(feedId, itemId, index);
-    const input = withValidPartTimes(event.input);
+    const input = withValidPartTimes(retryThreshold === undefined ? event.input : restoreSplitDate(event, plan.events));
     // An earlier insert may have succeeded despite a timeout. Let createEvent verify ownership.
     if (retryThreshold !== undefined && !existingEvents.some((known) => known.id === eventId)
         && await isDuplicate(otherPosts, input, { threshold: retryThreshold })) {

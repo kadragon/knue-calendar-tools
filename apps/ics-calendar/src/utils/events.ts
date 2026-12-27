@@ -5,6 +5,16 @@ const displayKey = (event: Event) =>
 
 export function deduplicateEvents(events: Event[]): Event[] {
 	const titlesByDisplay = new Map<string, Set<string>>();
+	// UID selection must see the same title collisions as the original feed,
+	// even when a confirmed winter range replaces its one-day fallback.
+	for (const event of events) {
+		const key = displayKey(event);
+		const titles = titlesByDisplay.get(key) ?? new Set<string>();
+		titles.add(event.fullTitle ?? event.title);
+		titlesByDisplay.set(key, titles);
+	}
+
+	const seen = new Set<string>();
 	const unique = events.filter((event) => {
 		const title = event.fullTitle ?? event.title;
 		// Only discard the annual one-day fallback when the next March view
@@ -21,11 +31,9 @@ export function deduplicateEvents(events: Event[]): Event[] {
 		) {
 			return false;
 		}
-		const key = displayKey(event);
-		const titles = titlesByDisplay.get(key) ?? new Set<string>();
-		if (titles.has(title)) return false;
-		titles.add(title);
-		titlesByDisplay.set(key, titles);
+		const key = JSON.stringify([displayKey(event), title]);
+		if (seen.has(key)) return false;
+		seen.add(key);
 		return true;
 	});
 
