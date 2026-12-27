@@ -772,6 +772,27 @@ describe('one item through the real modules', () => {
   });
 
   // Trace: AC-1
+  it('does not exhaust the retry limit on repeated copies of a post in one feed', async () => {
+    await useServiceAccount();
+    lookup = () => Response.json({ items: [] });
+    const entry = '<item><title>Workshop</title><link>https://example.test/?nttNo=70</link></item>';
+    image = () => new Response(`<rss><channel>${entry.repeat(3)}</channel></rss>`);
+    let failures = 0;
+    state.store.getItemFailureCount = async () => failures;
+    state.store.recordItemFailure = async () => ++failures;
+    const valid = answer;
+    answer = () => ({});
+
+    const first = await run(env, [feed]);
+    answer = valid;
+    const second = await run(env, [feed]);
+
+    expect(second.created).toBe(1);
+    expect(first.itemFailed).toBe(1);
+    expect(failures).toBe(1);
+    expect(second.processed).toBe(1);
+  });
+
   it('holds the watermark when a resumed plan succeeds but the feed returns a maintenance page', async () => {
     await useServiceAccount();
     lookup = () => Response.json({ items: [] });

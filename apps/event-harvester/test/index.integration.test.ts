@@ -346,6 +346,15 @@ describe('Integration Tests', () => {
         ]);
       });
 
+      it('counts repeated IDs only once across the budget cutoff', async () => {
+        okFeed();
+        stubAi();
+        const items = Array.from({ length: 21 }, (_, index) => item(String(300 - index)));
+        vi.mocked(parseRss).mockReturnValue([...items, items[0], items[20]]);
+
+        expect(await run(mockEnv, [NOTICE_FEED])).toMatchObject({ created: 20, deferred: 1 });
+      });
+
       it.each(['new', 'saved'])('counts a %s plan interrupted by the deadline as deferred', async (source) => {
         const log = vi.spyOn(console, 'log').mockImplementation(() => {});
         okFeed();
