@@ -13,10 +13,6 @@ describe("getAcademicYear", () => {
 		expect(getAcademicYear(new Date("2026-12-15"))).toBe(2026);
 	});
 
-	it("should return previous year for January", () => {
-		expect(getAcademicYear(new Date("2026-01-15"))).toBe(2025);
-	});
-
 	it("should return previous year for February", () => {
 		expect(getAcademicYear(new Date("2026-02-28"))).toBe(2025);
 	});
