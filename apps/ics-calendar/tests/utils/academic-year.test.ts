@@ -5,8 +5,8 @@ import {
 } from "../../src/utils/academic-year";
 
 describe("getAcademicYear", () => {
-	it("should return current year for March (start of academic year)", () => {
-		expect(getAcademicYear(new Date("2026-03-01"))).toBe(2026);
+	it("starts the academic year at midnight on March 1 in Korea", () => {
+		expect(getAcademicYear(new Date("2026-02-28T15:00:00Z"))).toBe(2026);
 	});
 
 	it("should return current year for December", () => {
