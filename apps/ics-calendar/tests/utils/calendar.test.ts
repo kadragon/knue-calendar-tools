@@ -72,6 +72,21 @@ describe("Calendar Utility", () => {
 		expect(events).toHaveLength(2);
 	});
 
+	it("splits a four-day event including its final day", async () => {
+		const calendar = await createCalendarWithEvents([
+			{
+				title: "Exam",
+				start: new Date("2026-04-29"),
+				end: new Date("2026-05-02"),
+			},
+		]);
+
+		expect(calendar.events().map((event) => event.summary())).toEqual([
+			"Exam 시작 (~5. 2.)",
+			"Exam 종료 (4. 29.~)",
+		]);
+	});
+
 	it("should handle empty events array", async () => {
 		const calendar = await createCalendarWithEvents([]);
 

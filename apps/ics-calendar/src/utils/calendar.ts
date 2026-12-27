@@ -31,9 +31,10 @@ export async function createCalendarWithEvents(
 
 	for (const event of events) {
 		const diffTime = Math.abs(event.end.getTime() - event.start.getTime());
-		const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+		// Both dates in the source are inclusive.
+		const durationDays = diffTime / (1000 * 60 * 60 * 24) + 1;
 
-		if (diffDays > 3) {
+		if (durationDays > 3) {
 			// Format dates for split event summaries
 			const startDateFormat = `${event.start.getMonth() + 1}. ${event.start.getDate().toString()}`;
 			const endDateFormat = `${event.end.getMonth() + 1}. ${event.end.getDate().toString()}`;
