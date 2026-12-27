@@ -289,6 +289,19 @@ describe("Parser", () => {
 		expect(events.map((event) => event.title)).toEqual([`${prefix}...`]);
 	});
 
+	it("keeps a supplementary character at the title cutoff intact", async () => {
+		const prefix = "가".repeat(41);
+		fetchMock.mockResolvedValue(
+			new Response(
+				`<table class="more_year"><tr><td>04 . 10</td><td>${prefix}📚 Workshop</td></tr></table>`,
+			),
+		);
+
+		const [event] = await getEventsFromSite(2026);
+
+		expect(event.title).toBe(`${prefix}📚...`);
+	});
+
 	it("should truncate long titles", async () => {
 		const longTitle = "A".repeat(50); // Longer than 45 chars
 		const htmlLongTitle = `

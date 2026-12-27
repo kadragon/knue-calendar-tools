@@ -110,8 +110,9 @@ export async function getEventsFromSite(currentYear: number): Promise<Event[]> {
 
 				hasDatedRows = true;
 				const fullTitle = title;
-				if (title.length > 45) {
-					title = `${title.substring(0, 42)}...`;
+				const characters = Array.from(title);
+				if (characters.length > 45) {
+					title = `${characters.slice(0, 42).join("")}...`;
 				}
 
 				// Parse date range (e.g., "02 . 28 - 03 . 01" or "03 . 01")
