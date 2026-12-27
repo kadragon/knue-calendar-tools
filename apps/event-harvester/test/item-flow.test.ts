@@ -321,6 +321,48 @@ describe('one item through the real modules', () => {
       expect(state.plans.size).toBe(0);
     });
 
+    // Trace: AC-1 — Plans written before splitOtherDate still contain both markers.
+    it('recognizes a legacy split plan when another post succeeded after New Year', async () => {
+      vi.setSystemTime(new Date('2026-12-31T14:59:00Z'));
+      extracted = {
+        title: '연수', description: '설명', startDate: '2026-12-15', endDate: '2027-12-20',
+      };
+      insert = () => new Response(null, { status: 503 });
+      await expect(process(item())).rejects.toThrow('503');
+      const plan = state.plans.get('70') as { events: { input: { splitOtherDate?: string } }[] };
+      for (const part of plan.events) delete part.input.splitOtherDate;
+
+      vi.setSystemTime(new Date('2026-12-31T15:15:00Z'));
+      insert = (_id, event) => Response.json(event);
+      const existing: GoogleCalendarEvent[] = [];
+      await processNewItem(env, FEED_ID, { ...item(), id: '71' }, 'token', existing, 0.85);
+      await processNewItem(env, FEED_ID, item(), 'token', existing, 0.85);
+
+      expect(existing.map(event => event.summary)).toEqual(['연수 (~12-20)', '연수 (2026-12-15~)']);
+      expect(state.records.get('70')?.eventId).toBe('duplicate-skip');
+      expect(state.plans.size).toBe(0);
+    });
+
+    it('uses the saved Korean year when two starts have the same month and day', async () => {
+      const part = (title: string, date: string) => ({
+        input: { title, description: '설명', startDate: date, endDate: date },
+        hash: title,
+        meta: { eventId: '', nttNo: '70', processedAt: '2025-12-31T15:01:00Z', hash: title, feedId: FEED_ID },
+      });
+      state.plans.set('70', {
+        rssUrl: item().link,
+        events: [
+          part('연수 (~2027-12-20)', '2025-12-15'),
+          part('연수 (2025-12-15~)', '2027-12-20'),
+          part('연수 (~2027-12-20)', '2026-12-15'),
+          part('연수 (12-15~)', '2027-12-20'),
+        ],
+      });
+      insert = (_id, event) => Response.json(event);
+      const events = await process(item());
+      expect(events.at(-1)?.extendedProperties?.private?.splitOtherDate).toBe('2026-12-15');
+    });
+
     // Trace: AC-2, AC-3 — A retry must use the saved labels, dates and insert ID.
     it('keeps both endpoints of a 370-day event through a New Year retry', async () => {
       vi.setSystemTime(new Date('2026-12-31T14:59:00Z'));
