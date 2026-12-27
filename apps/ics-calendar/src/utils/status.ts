@@ -11,6 +11,16 @@ export type StatusReport = {
 	maxAgeSeconds: number;
 };
 
+/** Missing, unparseable or future timestamps cannot establish freshness. */
+export function cacheAgeSeconds(
+	updatedAt: unknown,
+	now: number,
+): number | null {
+	if (typeof updatedAt !== "string") return null;
+	const ageMs = now - Date.parse(updatedAt);
+	return ageMs >= 0 ? Math.floor(ageMs / 1000) : null;
+}
+
 /**
  * Classify the KV-cached ICS by its `updatedAt` metadata.
  * Read-only: never fetches the source site, regenerates, or writes any cache.
@@ -41,14 +51,11 @@ export const getCacheStatus = async (
 
 	const updatedAt =
 		typeof metadata?.updatedAt === "string" ? metadata.updatedAt : null;
-	const updatedMs = updatedAt === null ? Number.NaN : Date.parse(updatedAt);
-	const ageMs = now.getTime() - updatedMs;
-	// Missing, unparseable, or future timestamps cannot be trusted
-	if (Number.isNaN(ageMs) || ageMs < 0) {
+	const ageSeconds = cacheAgeSeconds(updatedAt, now.getTime());
+	if (ageSeconds === null) {
 		return { ...base, updatedAt, status: "unknown" };
 	}
 
-	const ageSeconds = Math.floor(ageMs / 1000);
 	return {
 		...base,
 		updatedAt,

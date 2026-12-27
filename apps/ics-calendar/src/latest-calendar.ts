@@ -6,6 +6,7 @@ import { createCalendarWithEvents } from "./utils/calendar";
 import { generateEtag } from "./utils/etag";
 import { deduplicateEvents } from "./utils/events";
 import { log } from "./utils/logger";
+import { cacheAgeSeconds } from "./utils/status";
 
 type IcsMetadata = {
 	updatedAt?: string;
@@ -21,18 +22,6 @@ type CalendarSnapshot = {
 export type LatestCalendar = CalendarSnapshot & {
 	/** The stored copy is past its TTL and could not be regenerated. */
 	stale: boolean;
-};
-
-/**
- * Check if ICS cache is still valid (within 24 hours)
- */
-const isCacheValid = (updatedAt: string | undefined): boolean => {
-	if (!updatedAt) return false;
-	const cacheTime = new Date(updatedAt).getTime();
-	const now = Date.now();
-	const ageMs = now - cacheTime;
-	const maxAgeMs = CACHE_CONFIG.kvTtl * 1000;
-	return ageMs < maxAgeMs;
 };
 
 /**
@@ -100,7 +89,8 @@ export async function loadLatestCalendar(
 	const { value: kvIcs, metadata: kvMetadata } =
 		await env.KNUE_CAL_KV.getWithMetadata<IcsMetadata>("latest", "text");
 
-	if (kvIcs && isCacheValid(kvMetadata?.updatedAt)) {
+	const ageSeconds = cacheAgeSeconds(kvMetadata?.updatedAt, Date.now());
+	if (kvIcs && ageSeconds !== null && ageSeconds < CACHE_CONFIG.kvTtl) {
 		log("info", "Serving ICS file from KV cache (within 24 hours)");
 		return { ...(await extractKvData(kvIcs, kvMetadata)), stale: false };
 	}

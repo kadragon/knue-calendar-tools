@@ -212,6 +212,16 @@ describe("Main Worker Handler", () => {
 			expect(response.headers.get("etag")).toBe("test-etag-123");
 		});
 
+		it("regenerates a calendar with a future KV timestamp", async () => {
+			await kvStore.put("latest", "old", {
+				metadata: { updatedAt: new Date(Date.now() + 600_000).toISOString() },
+			});
+
+			const response = await worker.fetch(createMockRequest(), env, ctx);
+
+			expect(await response.text()).toContain("개강일");
+		});
+
 		it("should regenerate ICS when cache is older than 24 hours", async () => {
 			const oldIcs = "BEGIN:VCALENDAR\n이전\nEND:VCALENDAR";
 			const oldDate = new Date(Date.now() - 25 * 60 * 60 * 1000); // 25 hours ago
