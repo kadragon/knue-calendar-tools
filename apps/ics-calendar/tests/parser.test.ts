@@ -244,7 +244,7 @@ describe("Parser", () => {
 		// The site answers such a year with both tables and no rows
 		fetchMock.mockResolvedValue(
 			new Response(`
-      <table class="knue_calendar"><tbody><tr><td>1</td><td>2</td></tr></tbody></table>
+      <table class="knue_calendar"><tbody><tr><td>03 . 04</td><td>Calendar UI</td></tr></tbody></table>
       <table class="table responsive more_month"><tbody></tbody></table>
       <table class="table more_year"><tbody></tbody></table>
     `),
