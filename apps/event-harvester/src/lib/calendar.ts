@@ -245,9 +245,8 @@ export async function createEvent(
     end = { dateTime: endDateTime };
   } else {
     // All-day event
-    const endDateExclusive = addDays(endDate, 1);
     start = { date: startDate };
-    end = { date: endDateExclusive };
+    end = { date: exclusiveEndDate(endDate) };
   }
 
   const body: Record<string, unknown> = {
@@ -312,6 +311,11 @@ export async function createEvent(
       },
       body: payload,
     });
+    // Trace: AC-1 — The gateway can fail after Calendar commits the insert.
+    if (response.status === 502 || response.status === 504) {
+      await response.body?.cancel();
+      throw new Error(`Google Calendar create error ${response.status}`);
+    }
     if (response.ok) event = await response.json() as GoogleCalendarEvent;
   } catch (error) {
     // Trace: AC-1, AC-2 — A lost response can hide a committed insert from the next post.
@@ -344,8 +348,8 @@ export function eventUrl(env: CalendarEnv, event: GoogleCalendarEvent): string {
   return `https://calendar.google.com/calendar/u/0/r/event?eid=${eid}`;
 }
 
-function addDays(date: string, days: number): string {
+export function exclusiveEndDate(date: string): string {
   const base = new Date(`${date}T00:00:00Z`);
-  base.setUTCDate(base.getUTCDate() + days);
+  base.setUTCDate(base.getUTCDate() + 1);
   return base.toISOString().slice(0, 10);
 }

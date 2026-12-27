@@ -157,6 +157,39 @@ describe('one item through the real modules', () => {
       expect(sentTo('https://api.telegram.org/')).toHaveLength(1);
     });
 
+    it.each([502, 504])('checks a committed insert behind HTTP %i before the next post', async (status) => {
+      await useServiceAccount();
+      const saved = new Map<string, object>();
+      lookup = (id) => Response.json(saved.get(id) ?? { items: [] });
+      image = () => new Response(`<rss><channel>${['71', '70'].map((id) =>
+        `<item><title>Workshop</title><link>https://example.test/?nttNo=${id}</link></item>`,
+      ).join('')}</channel></rss>`);
+      insert = (id, event) => {
+        saved.set(id, event);
+        return saved.size === 1 ? new Response(null, { status }) : Response.json(event);
+      };
+
+      const stats = await run(env, [feed]);
+
+      expect(saved.size).toBe(1);
+      expect(stats).toMatchObject({ processed: 2, created: 1, itemFailed: 0 });
+      expect(state.records.get('70')?.eventId).toBe('duplicate-skip');
+      expect(state.plans.size).toBe(0);
+      expect(sentTo('https://api.telegram.org/')).toHaveLength(1);
+    });
+
+    it('retains the plan and gateway error when the insert cannot be confirmed', async () => {
+      insert = () => new Response('Gateway timeout', { status: 504 });
+      lookup = () => new Response(null, { status: 404 });
+
+      await expect(process(item())).rejects.toThrow('Google Calendar create error 504');
+
+      expect(sentTo(EVENTS_URL)).toHaveLength(2);
+      expect(state.plans.has('70')).toBe(true);
+      expect(state.records.size).toBe(0);
+      expect(sentTo('https://api.telegram.org/')).toHaveLength(0);
+    });
+
     it.each(['foreign', 'missing', 'expired'])('keeps an unconfirmed insert retryable (%s)', async (scenario) => {
       const error = new TypeError('Connection lost');
       insert = () => {
@@ -277,6 +310,29 @@ describe('one item through the real modules', () => {
       expect(sentTo('https://api.telegram.org/')).toHaveLength(distinct ? 1 : 0);
       expect(state.records.get('70')?.eventId).toBe(distinct ? existing[2].id : 'duplicate-skip');
       expect(state.plans.size).toBe(0);
+    });
+
+    // Trace: AC-1 — Calendar stores the day after the last included date.
+    it.each(['first pass', 'retry'])('keeps different all-day deadlines with a shared start on %s', async (phase) => {
+      extracted = { ...extracted, startTime: null, endTime: null, endDate: '2026-04-22' };
+      const existing: GoogleCalendarEvent[] = [];
+      const post = (id: string) => processNewItem(env, FEED_ID, { ...item(), id }, 'token', existing, 0.85);
+      if (phase === 'retry') {
+        insert = () => new Response(null, { status: 503 });
+        await expect(post('70')).rejects.toThrow('503');
+      }
+
+      insert = (_id, event) => Response.json(event);
+      extracted.endDate = '2026-04-21';
+      await post('71');
+      extracted.endDate = '2026-04-22';
+      await post('70');
+      await post('72');
+
+      expect(existing.map(event => event.end?.date)).toEqual(['2026-04-22', '2026-04-23']);
+      expect(state.records.get('70')?.eventId).toBe(existing[1].id);
+      expect(state.records.get('72')?.eventId).toBe('duplicate-skip');
+      expect(sentTo('https://api.telegram.org/')).toHaveLength(2);
     });
 
     it('finishes a saved plan without duplicating another post that succeeded meanwhile', async () => {
@@ -716,6 +772,27 @@ describe('one item through the real modules', () => {
   });
 
   // Trace: AC-1
+  it('does not exhaust the retry limit on repeated copies of a post in one feed', async () => {
+    await useServiceAccount();
+    lookup = () => Response.json({ items: [] });
+    const entry = '<item><title>Workshop</title><link>https://example.test/?nttNo=70</link></item>';
+    image = () => new Response(`<rss><channel>${entry.repeat(3)}</channel></rss>`);
+    let failures = 0;
+    state.store.getItemFailureCount = async () => failures;
+    state.store.recordItemFailure = async () => ++failures;
+    const valid = answer;
+    answer = () => ({});
+
+    const first = await run(env, [feed]);
+    answer = valid;
+    const second = await run(env, [feed]);
+
+    expect(second.created).toBe(1);
+    expect(first.itemFailed).toBe(1);
+    expect(failures).toBe(1);
+    expect(second.processed).toBe(1);
+  });
+
   it('holds the watermark when a resumed plan succeeds but the feed returns a maintenance page', async () => {
     await useServiceAccount();
     lookup = () => Response.json({ items: [] });

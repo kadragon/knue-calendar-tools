@@ -1,10 +1,8 @@
 import type { CalendarEventInput, ProcessedRecord } from "../types.js";
 import { SUMMARY_FALLBACK } from "./ai.js";
-import type { GoogleCalendarEvent } from "./calendar.js";
+import { exclusiveEndDate, type GoogleCalendarEvent } from "./calendar.js";
 import { LEGACY_FEED_ID } from "./state.js";
-import { withoutLinks } from "./transforms.js";
-
-const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
+import { koreanDate, withoutLinks } from "./transforms.js";
 
 export function normalizedLevenshtein(a: string, b: string): number {
   const source = a.trim().toLowerCase();
@@ -175,7 +173,7 @@ export async function isDuplicate(
     // Trace: AC-1, AC-2 — Compare the start day in the candidate's time zone (+09:00).
     const eventTimeRange = getEventTimeRange(event);
     const eventDate = eventTimeRange
-      ? new Date(eventTimeRange.start.getTime() + KST_OFFSET_MS).toISOString().slice(0, 10)
+      ? koreanDate(eventTimeRange.start)
       : event.start?.date;
     if (eventDate !== day) continue;
 
@@ -186,8 +184,8 @@ export async function isDuplicate(
         continue; // No time overlap, not a duplicate
       }
     } else if (!eventTimeRange && !inputTimeRange) {
-      // Both are all-day events on same date
-      // Fall through to Levenshtein comparison
+      // Trace: AC-1 — A shared start does not imply the same last day.
+      if (event.end?.date && event.end.date !== exclusiveEndDate(candidate.endDate)) continue;
     } else {
       // One is timed, one is all-day: different types, continue to next event
       continue;

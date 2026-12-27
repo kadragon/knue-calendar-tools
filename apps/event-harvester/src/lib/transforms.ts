@@ -5,25 +5,28 @@ const MAX_HIGHLIGHTS = 4;
 const MAX_ACTION_ITEMS = 2;
 const LINKS_HEADING = "관련 링크:\n";
 
+const KST_OFFSET_MS = 9 * 60 * 60 * 1000;
+
+export function koreanDate(date: Date): string {
+  return new Date(date.getTime() + KST_OFFSET_MS).toISOString().slice(0, 10);
+}
+
 export function normalizeDate(pubDate: string): string {
   const parsed = new Date(pubDate);
   if (Number.isFinite(parsed.getTime())) {
-    const normalized = parsed.toISOString().slice(0, 10);
+    const normalized = koreanDate(parsed);
     // Trace: AC-10 — Date can roll an impossible ISO date into the next month.
     if (!/^\d{4}-\d{2}-\d{2}$/.test(pubDate) || normalized === pubDate) return normalized;
   }
-  return new Date().toISOString().slice(0, 10);
+  return koreanDate(new Date());
 }
 
 export function isWithinLastWeek(pubDate: string): boolean {
   if (!pubDate) return true;
   try {
-    const normalizedDate = normalizeDate(pubDate);
-    const itemDate = new Date(normalizedDate);
-    const today = new Date();
-    itemDate.setHours(0, 0, 0, 0);
-    today.setHours(0, 0, 0, 0);
-    const diffDays = (today.getTime() - itemDate.getTime()) / (1000 * 60 * 60 * 24);
+    // Trace: AC-1 — Compare calendar days independently of the host time zone.
+    const today = koreanDate(new Date());
+    const diffDays = (Date.parse(today) - Date.parse(normalizeDate(pubDate))) / (1000 * 60 * 60 * 24);
     return diffDays <= 7 && diffDays >= -30;
   } catch (error) {
     console.warn("Failed to parse pubDate for filtering:", pubDate, error);
@@ -60,9 +63,8 @@ export function formatDateForDisplay(date: string): string {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
     throw new Error(`formatDateForDisplay: expected YYYY-MM-DD, got "${date}"`);
   }
-  const currentYear = new Date().getFullYear();
-  const dateYear = parseInt(date.substring(0, 4), 10);
-  return dateYear === currentYear ? date.substring(5) : date;
+  const currentYear = koreanDate(new Date()).slice(0, 4);
+  return date.slice(0, 4) === currentYear ? date.substring(5) : date;
 }
 
 export function calculateDaysDuration(startDate: string, endDate: string): number {

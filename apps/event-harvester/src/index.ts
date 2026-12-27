@@ -398,12 +398,12 @@ async function runFeed(
   const skippedItems: string[] = [];
   const alreadyProcessedItems: string[] = [];
   const watermark = new WatermarkTracker();
-  const pending = new Set<string>();
+  const seen = new Set<string>();
 
   const plans = await listPendingPlans<PendingPlan>(env, feed.id);
   plans.sort((a, b) => (a.plan.lastAttemptedAt ?? 0) - (b.plan.lastAttemptedAt ?? 0));
   for (const [index, { nttNo, plan }] of plans.entries()) {
-    pending.add(nttNo);
+    seen.add(nttNo);
     if (index >= MAX_PENDING_RETRIES_PER_FEED || !claimAttempt(budget)) {
       watermark.retrySavedPlan(nttNo);
       stats.deferred += 1;
@@ -433,7 +433,7 @@ async function runFeed(
   const maxProcessedId = await getMaxProcessedId(env, feed.id);
   let sawCoveredItem = false;
   for (const [position, item] of items.entries()) {
-    if (pending.has(item.id)) continue;
+    if (seen.has(item.id)) continue;
     const covered = isCovered(item.id, maxProcessedId);
     // State calls are inside the try as well: one that fails must not stop the other items.
     // Each item reads its state before any AI or calendar call, so a lost lease, which makes
@@ -455,6 +455,8 @@ async function runFeed(
         continue;
       }
 
+      // Trace: AC-1 — Repeated RSS entries share a single retry budget and failure count.
+      seen.add(item.id);
       // Check the processed record for every item, not just non-numeric ids: once a failure
       // caps the watermark, the numeric items above the cap are re-read each run, and only
       // this lookup keeps them from paying for AI enrichment (and re-writing their record)
@@ -482,11 +484,12 @@ async function runFeed(
 
       if (!claimAttempt(budget)) {
         watermark.stopEarly();
-        stats.deferred += items.slice(position).filter((later) =>
-          !pending.has(later.id)
-            && !isCovered(later.id, maxProcessedId)
-            && isWithinLastWeek(later.pubDate),
-        ).length;
+        stats.deferred += 1;
+        for (const later of items.slice(position + 1)) {
+          if (seen.has(later.id) || isCovered(later.id, maxProcessedId) || !isWithinLastWeek(later.pubDate)) continue;
+          seen.add(later.id);
+          stats.deferred += 1;
+        }
         break;
       }
 
