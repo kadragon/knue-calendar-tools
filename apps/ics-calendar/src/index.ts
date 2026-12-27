@@ -21,7 +21,7 @@ const buildIcsResponse = ({
 			"cache-control": `public, max-age=${maxAge}`,
 			"content-disposition": 'attachment; filename="events.ics"',
 			etag,
-			"last-modified": new Date(updatedAt).toUTCString(),
+			...(updatedAt && { "last-modified": new Date(updatedAt).toUTCString() }),
 		},
 	});
 };

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createCalendarWithEvents } from "../../src/utils/calendar";
 import { mockEvents, mockLongEvent } from "../helpers/mocks";
 
@@ -70,6 +70,39 @@ describe("Calendar Utility", () => {
 
 		// More than 3 days should be split
 		expect(events).toHaveLength(2);
+	});
+
+	it("splits a four-day event including its final day", async () => {
+		const calendar = await createCalendarWithEvents([
+			{
+				title: "Exam",
+				start: new Date("2026-04-29"),
+				end: new Date("2026-05-02"),
+			},
+		]);
+
+		expect(calendar.events().map((event) => event.summary())).toEqual([
+			"Exam 시작 (~5. 2.)",
+			"Exam 종료 (4. 29.~)",
+		]);
+	});
+
+	it("keeps the source dates when the host is west of UTC", async () => {
+		vi.stubEnv("TZ", "America/Los_Angeles");
+		try {
+			const calendar = await createCalendarWithEvents([
+				mockEvents[0],
+				mockLongEvent,
+			]);
+			const ics = calendar.toString();
+			expect(ics).toContain("DTSTART;VALUE=DATE:20240301");
+			expect(ics).toContain("DTEND;VALUE=DATE:20240302");
+			expect(ics).toContain("DTSTART;VALUE=DATE:20240620");
+			expect(ics).toContain("DTEND;VALUE=DATE:20240831");
+			expect(ics).toContain("여름방학 시작 (~8. 30.)");
+		} finally {
+			vi.unstubAllEnvs();
+		}
 	});
 
 	it("should handle empty events array", async () => {

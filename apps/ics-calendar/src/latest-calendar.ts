@@ -6,6 +6,7 @@ import { createCalendarWithEvents } from "./utils/calendar";
 import { generateEtag } from "./utils/etag";
 import { deduplicateEvents } from "./utils/events";
 import { log } from "./utils/logger";
+import { cacheAgeSeconds } from "./utils/status";
 
 type IcsMetadata = {
 	updatedAt?: string;
@@ -15,7 +16,7 @@ type IcsMetadata = {
 type CalendarSnapshot = {
 	ics: string;
 	etag: string;
-	updatedAt: string;
+	updatedAt: string | null;
 };
 
 export type LatestCalendar = CalendarSnapshot & {
@@ -24,27 +25,16 @@ export type LatestCalendar = CalendarSnapshot & {
 };
 
 /**
- * Check if ICS cache is still valid (within 24 hours)
- */
-const isCacheValid = (updatedAt: string | undefined): boolean => {
-	if (!updatedAt) return false;
-	const cacheTime = new Date(updatedAt).getTime();
-	const now = Date.now();
-	const ageMs = now - cacheTime;
-	const maxAgeMs = CACHE_CONFIG.kvTtl * 1000;
-	return ageMs < maxAgeMs;
-};
-
-/**
  * Extract ICS data from KV cache with metadata
  */
 const extractKvData = async (
 	ics: string,
-	metadata: IcsMetadata | null,
+	etag: string | undefined,
+	updatedAt: string | null,
 ): Promise<CalendarSnapshot> => ({
 	ics,
-	etag: metadata?.etag || (await generateEtag(ics)),
-	updatedAt: metadata?.updatedAt || new Date().toISOString(),
+	etag: etag || (await generateEtag(ics)),
+	updatedAt,
 });
 
 /**
@@ -100,9 +90,15 @@ export async function loadLatestCalendar(
 	const { value: kvIcs, metadata: kvMetadata } =
 		await env.KNUE_CAL_KV.getWithMetadata<IcsMetadata>("latest", "text");
 
-	if (kvIcs && isCacheValid(kvMetadata?.updatedAt)) {
+	const ageSeconds = cacheAgeSeconds(kvMetadata?.updatedAt, Date.now());
+	const updatedAt =
+		ageSeconds === null ? null : (kvMetadata?.updatedAt ?? null);
+	if (kvIcs && ageSeconds !== null && ageSeconds < CACHE_CONFIG.kvTtl) {
 		log("info", "Serving ICS file from KV cache (within 24 hours)");
-		return { ...(await extractKvData(kvIcs, kvMetadata)), stale: false };
+		return {
+			...(await extractKvData(kvIcs, kvMetadata?.etag, updatedAt)),
+			stale: false,
+		};
 	}
 
 	if (kvIcs) {
@@ -118,6 +114,9 @@ export async function loadLatestCalendar(
 			return null;
 		}
 		log("warn", "ICS generation failed, serving stale cache as fallback");
-		return { ...(await extractKvData(kvIcs, kvMetadata)), stale: true };
+		return {
+			...(await extractKvData(kvIcs, kvMetadata?.etag, updatedAt)),
+			stale: true,
+		};
 	}
 }

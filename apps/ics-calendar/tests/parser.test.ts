@@ -144,6 +144,7 @@ describe("Parser", () => {
 
 	it.each([
 		// The year table lists March to the next February; the month table is that of March.
+		[2025, "more_month", "12 . 23 - 03 . 02", "2024-12-23", "2025-03-02"],
 		[2024, "more_month", "02 . 29 - 03 . 01", "2024-02-29", "2024-03-01"],
 		[2024, "more_year", "04 . 09 - 04 . 07", "2024-04-09", "2024-04-09"],
 		[2024, "more_year", "04 . 09 - 04 . 01", "2024-04-09", "2024-04-09"],
@@ -286,6 +287,19 @@ describe("Parser", () => {
 		const events = await getEventsFromSite(2024);
 
 		expect(events.map((event) => event.title)).toEqual([`${prefix}...`]);
+	});
+
+	it("keeps a supplementary character at the title cutoff intact", async () => {
+		const prefix = "가".repeat(41);
+		fetchMock.mockResolvedValue(
+			new Response(
+				`<table class="more_year"><tr><td>04 . 10</td><td>${prefix}📚 Workshop</td></tr></table>`,
+			),
+		);
+
+		const [event] = await getEventsFromSite(2026);
+
+		expect(event.title).toBe(`${prefix}📚...`);
 	});
 
 	it("should truncate long titles", async () => {
