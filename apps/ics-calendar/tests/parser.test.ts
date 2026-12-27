@@ -30,6 +30,7 @@ describe("Parser", () => {
 		const htmlWithHoliday = `
       <table class="more_year">
         <tbody>
+          <tr><td>01 . 01</td><td>신정</td></tr>
           <tr>
             <td>05 . 05</td>
             <td><a href="#">어린이날</a></td>
