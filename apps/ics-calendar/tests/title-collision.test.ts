@@ -47,3 +47,25 @@ it.each(["04 . 06", "04 . 06 - 04 . 12"])(
 		);
 	},
 );
+
+it("keeps the one-day UID when a matching winter fallback disappears", async () => {
+	const start = new Date("2025-12-23");
+	const end = new Date("2026-03-02");
+	const prefix = "A".repeat(42);
+	const title = `${prefix}...`;
+	const single = { title, fullTitle: `${prefix} Single`, start, end: start };
+	const winter = { ...single, fullTitle: `${prefix} Winter` };
+	const range = { ...winter, end };
+	const legacy = await createCalendarWithEvents(
+		deduplicateEvents([winter, single, range]),
+	);
+	const current = await createCalendarWithEvents(
+		deduplicateEvents([{ ...winter, possibleEnd: end }, single, range]),
+	);
+	expect(current.events().map((event) => event.id())).toEqual(
+		legacy
+			.events()
+			.slice(1)
+			.map((event) => event.id()),
+	);
+});
