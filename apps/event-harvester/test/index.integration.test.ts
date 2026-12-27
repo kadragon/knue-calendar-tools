@@ -7,9 +7,7 @@ vi.mock('../src/lib/rss.js', () => ({
 }));
 
 vi.mock('../src/lib/ai.js', async (importOriginal) => ({
-  // Keep the real AiResponseParseError so tests can reject with the genuine class.
-  AiResponseParseError: (await importOriginal<typeof import('../src/lib/ai.js')>())
-    .AiResponseParseError,
+  ...await importOriginal<typeof import('../src/lib/ai.js')>(),
   generateSummary: vi.fn(),
   generateEventInfos: vi.fn(),
   extractTextFromImage: vi.fn(),
@@ -46,7 +44,7 @@ vi.mock('../src/lib/telegram.js', () => ({
 }));
 
 import { parseRss } from '../src/lib/rss.js';
-import { AiResponseParseError, generateSummary, generateEventInfos } from '../src/lib/ai.js';
+import { AiResponseParseError, GatewayHttpError, generateSummary, generateEventInfos } from '../src/lib/ai.js';
 import { obtainAccessToken, listEvents, createEvent } from '../src/lib/calendar.js';
 import {
   getMaxProcessedId,
@@ -232,7 +230,7 @@ describe('Integration Tests', () => {
       const stats = await run(mockEnv, [NOTICE_FEED]);
 
       expect(stats).toEqual({
-        processed: 0, created: 0, rssFailed: 0, itemFailed: 0, feedFailed: 0, deferred: 0,
+        processed: 0, created: 0, rssFailed: 0, itemFailed: 0, aiAuthFailed: 0, feedFailed: 0, deferred: 0,
       });
     });
 
@@ -447,9 +445,10 @@ describe('Integration Tests', () => {
       it('reports an unclassified feed-level error as feed_failed', async () => {
         const log = vi.spyOn(console, 'log').mockImplementation(() => {});
         vi.spyOn(console, 'error').mockImplementation(() => {});
-        vi.mocked(listPendingPlans).mockRejectedValue(new Error('storage down'));
+        vi.mocked(listPendingPlans).mockRejectedValue(new TypeError('private address'));
 
         await run(mockEnv, [NOTICE_FEED]);
+        expect(console.error).toHaveBeenCalledExactlyOnceWith('Failed to process feed bbs28 — TypeError');
 
         expect(summaryLines(log)).toEqual([
           'Harvest summary created=0 processed=0 rss_failed=0 item_failed=0 feed_failed=1 deferred=0 status=attention reasons=feed_failed',
@@ -538,7 +537,7 @@ describe('Integration Tests', () => {
         expect([...recorded]).toEqual(['101']);
         expect(updateMaxProcessedId).not.toHaveBeenCalled();
         expect(warn.mock.calls).toEqual([[
-          '[bbs28] Watermark not advanced to 101 because of failed item aHR0cHM — it will be retried next run',
+          '[bbs28] Watermark not advanced to 101 because a non-numeric item failed — it will be retried next run',
         ]]);
 
         gatewayDown = false;
@@ -584,6 +583,42 @@ describe('Integration Tests', () => {
         vi.mocked(generateEventInfos).mockResolvedValue([]);
       });
 
+      it('prioritizes a late summary auth failure over a parse error and holds the feed watermark', async () => {
+        vi.mocked(generateEventInfos).mockRejectedValueOnce(new AiResponseParseError('Failed to parse event JSON'));
+        vi.mocked(generateSummary).mockImplementationOnce(async () => {
+          await Promise.resolve();
+          throw new GatewayHttpError(403);
+        });
+
+        expect(await run(mockEnv, [NOTICE_FEED])).toMatchObject({ aiAuthFailed: 1, itemFailed: 0 });
+        expect(recordItemFailure).not.toHaveBeenCalled();
+        expect(completedIds()).toEqual(['102', '101']);
+        expect(updateMaxProcessedId).not.toHaveBeenCalled();
+      });
+
+      it('reports both failure types without logging a checkpoint that was never stored', async () => {
+        const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+        vi.mocked(getMaxProcessedId).mockResolvedValueOnce(90);
+        vi.mocked(generateEventInfos)
+          .mockResolvedValueOnce([])
+          .mockRejectedValueOnce(new Error('network'))
+          .mockRejectedValueOnce(new GatewayHttpError(401));
+
+        await run(mockEnv, [NOTICE_FEED]);
+
+        expect(log).toHaveBeenCalledWith(expect.stringContaining('reasons=ai_auth_failed,item_failed'));
+        expect(updateMaxProcessedId).not.toHaveBeenCalled();
+        expect(console.warn).not.toHaveBeenCalledWith(expect.stringContaining('Watermark held at 101'));
+      });
+
+      it('keeps untrusted identifiers and error text out of the entire log call', async () => {
+        const privateText = 'https://private.test/?token=' + 'x'.repeat(1000);
+        vi.mocked(parseRss).mockReturnValue([item(privateText)]);
+        vi.mocked(getProcessedRecord).mockRejectedValueOnce(Object.assign(new Error(privateText), { name: privateText }));
+        await run(mockEnv, [NOTICE_FEED]);
+        expect(console.error).toHaveBeenCalledExactlyOnceWith('Failed to process item non-numeric (feed=bbs28) — Error');
+      });
+
       it.each([
         ['the processed record read', () => {
           vi.mocked(getProcessedRecord).mockImplementation(async (_env, _feed, nttNo) => {
@@ -616,8 +651,11 @@ describe('Integration Tests', () => {
         const stats = await run(mockEnv, [NOTICE_FEED]);
 
         expect(completedIds()).toEqual(['103', '101']);
+        if (_call === 'the failure count write') {
+          expect(console.error).toHaveBeenCalledWith('Failed to record the failure of item 102 (feed=bbs28) — Error');
+        }
         expect(stats).toEqual({
-          processed: 2, created: 0, rssFailed: 0, itemFailed: 1, feedFailed: 0, deferred: 0,
+          processed: 2, created: 0, rssFailed: 0, itemFailed: 1, aiAuthFailed: 0, feedFailed: 0, deferred: 0,
         });
         expect(updateMaxProcessedId).toHaveBeenCalledExactlyOnceWith(mockEnv, NOTICE_FEED.id, '101');
       });
@@ -1141,7 +1179,7 @@ describe('Integration Tests', () => {
       expect(createEvent).not.toHaveBeenCalled();
       expect(completeItem).not.toHaveBeenCalled();
       expect(stats).toEqual({
-        processed: 1, created: 0, rssFailed: 0, itemFailed: 0, feedFailed: 0, deferred: 0,
+        processed: 1, created: 0, rssFailed: 0, itemFailed: 0, aiAuthFailed: 0, feedFailed: 0, deferred: 0,
       });
 
       // An already-processed item still lets the watermark move forward.

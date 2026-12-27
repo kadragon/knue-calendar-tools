@@ -19,7 +19,7 @@ export function isCovered(itemId: string, watermark: number): boolean {
 export class WatermarkTracker {
   private newestHandled = 0;
   private oldestRetry = Number.POSITIVE_INFINITY;
-  private unorderedRetry: string | null = null;
+  private unorderedRetry = false;
   private cutShort = false;
 
   /** The item needs no further run: completed, already recorded, or given up. */
@@ -30,7 +30,7 @@ export class WatermarkTracker {
 
   /** The item must be read from the feed again next run. */
   retry(itemId: string): void {
-    if (Number.isNaN(numericId(itemId))) this.unorderedRetry ??= itemId;
+    if (Number.isNaN(numericId(itemId))) this.unorderedRetry = true;
     else this.retrySavedPlan(itemId);
   }
 
@@ -50,9 +50,9 @@ export class WatermarkTracker {
 
   /** The id to store as the new watermark, or null to leave the stored one alone. */
   resolve(feedId: string): number | null {
-    if (this.unorderedRetry !== null && this.newestHandled > 0) {
+    if (this.unorderedRetry && this.newestHandled > 0) {
       console.warn(
-        `[${feedId}] Watermark not advanced to ${this.newestHandled} because of failed item ${this.unorderedRetry} — it will be retried next run`,
+        `[${feedId}] Watermark not advanced to ${this.newestHandled} because a non-numeric item failed — it will be retried next run`,
       );
       return null;
     }

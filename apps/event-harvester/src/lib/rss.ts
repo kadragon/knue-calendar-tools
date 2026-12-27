@@ -1,3 +1,4 @@
+import { DiagnosticError, failure } from "./diagnostics.js";
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import { DOMParser as XmldomParser } from "@xmldom/xmldom";
@@ -23,7 +24,7 @@ function parseXmlDocument(xml: string) {
   const parser = new XmldomParser({
     onError: (level: string, message: string) => {
       if (level === "warning" && /Unicode replacement character/i.test(message)) return;
-      console.warn(`[xmldom ${level}] ${message}`);
+      console.warn(`[xmldom ${level}] RSS parse issue`);
     },
   });
   return parser.parseFromString(xml, "text/xml");
@@ -40,7 +41,7 @@ function extractId(item: Omit<RssItem, "id">): string {
     if (maybeId) return maybeId;
     return Buffer.from(item.link).toString("base64url");
   } catch (error) {
-    console.error("Failed to parse link for id", error);
+    console.error(failure("Failed to parse link for id", error));
     return `invalid-link-${createHash("sha256").update(JSON.stringify(item)).digest("hex")}`;
   }
 }
@@ -50,7 +51,7 @@ export function parseRss(xml: string): RssItem[] {
   // Trace: AC-1 — A maintenance page must not count as a successfully read empty feed.
   const root = doc.documentElement;
   const channel = root?.getElementsByTagName("channel")[0];
-  if (root?.tagName !== "rss" || !channel) throw new Error("Expected an RSS feed with a channel");
+  if (root?.tagName !== "rss" || !channel) throw new DiagnosticError("Expected an RSS feed with a channel");
   const items = Array.from(channel.getElementsByTagName("item"));
 
   return items.map((item) => {

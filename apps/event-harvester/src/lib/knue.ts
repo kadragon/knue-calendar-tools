@@ -1,3 +1,4 @@
+import { DiagnosticError, errorClass, logItemId } from "./diagnostics.js";
 import { Buffer } from "node:buffer";
 import type { RssItem } from "../types.js";
 import { isImageFile } from "./utils.js";
@@ -18,7 +19,7 @@ export async function fetchRssFeed(url: string): Promise<string> {
     headers: { "User-Agent": USER_AGENT },
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
-  if (!response.ok) throw new Error(`RSS fetch failed: ${response.status}`);
+  if (!response.ok) throw new DiagnosticError(`RSS fetch failed: ${response.status}`);
   return response.text();
 }
 
@@ -32,14 +33,6 @@ function detectImageType(bytes: Buffer): AnnouncementImage["mimeType"] | undefin
     return "image/webp";
   }
   return undefined;
-}
-
-// Trace: AC-4 — error messages and arbitrary names can contain model output.
-export function imageErrorClass(error: unknown): string {
-  if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) return error.name;
-  if (error instanceof SyntaxError) return "SyntaxError";
-  if (error instanceof TypeError) return "TypeError";
-  return "Error";
 }
 
 /**
@@ -56,12 +49,12 @@ export async function fetchAttachmentImage(
   if (source.protocol !== "https:" || !IMAGE_HOSTS.includes(source.hostname)) return null;
 
   function skip(cause: string, bytes: number | "unknown", type = "unknown"): null {
-    console.warn(`Skipping announcement image for item ${id} cause=${cause} type=${type} bytes=${bytes}`);
+    console.warn(`Skipping announcement image for item ${logItemId(id)} cause=${cause} type=${type} bytes=${bytes}`);
     return null;
   }
 
   function downloadFailed(error: unknown): never {
-    throw new Error(`Announcement image download failed cause=${imageErrorClass(error)} type=unknown bytes=unknown`);
+    throw new DiagnosticError(`Announcement image download failed cause=${errorClass(error)} type=unknown bytes=unknown`);
   }
 
   const response = await fetch(source, {
@@ -73,7 +66,7 @@ export async function fetchAttachmentImage(
     await response.body?.cancel().catch(downloadFailed);
     // Trace: AC-1, AC-2 — retry timeouts and temporary failures before recording the post.
     if (response.status === 408 || response.status === 429 || response.status >= 500) {
-      throw new Error(`Announcement image temporarily unavailable (${response.status}) type=unknown bytes=unknown`);
+      throw new DiagnosticError(`Announcement image temporarily unavailable (${response.status}) type=unknown bytes=unknown`);
     }
     return skip(`HTTP ${response.status}`, "unknown");
   }

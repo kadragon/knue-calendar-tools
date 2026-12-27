@@ -1,3 +1,4 @@
+import { DiagnosticError, failure } from "./diagnostics.js";
 import type { AiSummary, CalendarEventInput, RssItem } from "../types.js";
 import { htmlToText } from "./html.js";
 import type { AnnouncementImage } from "./knue.js";
@@ -30,10 +31,14 @@ const JSON_FALLBACK: AiSummary = {
   links: [],
 };
 
-export class GatewayHttpError extends Error {
-  constructor(readonly status: number) {
-    super(`AI Gateway request failed (${status})`);
+export class GatewayHttpError extends DiagnosticError {
+  constructor(readonly status: number, message = `AI Gateway request failed (${status})`) {
+    super(message);
   }
+}
+
+export function isGatewayAuthError(error: unknown): error is GatewayHttpError & { status: 401 | 403 } {
+  return error instanceof GatewayHttpError && (error.status === 401 || error.status === 403);
 }
 
 export class ImageRejectedError extends Error {
@@ -49,7 +54,7 @@ async function callGatewayChat(
   const endpoint = new URL(env.AI_GATEWAY_URL);
   if (endpoint.origin !== "https://gateway.ai.cloudflare.com" || endpoint.username || endpoint.password ||
       !/^\/v1\/[^/]+\/[^/]+\/openai\/chat\/completions$/.test(endpoint.pathname)) {
-    throw new Error("Invalid AI Gateway OpenAI Chat Completions URL");
+    throw new DiagnosticError("Invalid AI Gateway OpenAI Chat Completions URL");
   }
   const response = await fetch(endpoint.href, {
     method: "POST",
@@ -80,10 +85,10 @@ async function callGatewayChat(
     if (choice?.finish_reason === "content_filter") throw new ImageRejectedError("content_filter");
     if (choice?.message?.refusal) throw new ImageRejectedError("refusal");
   }
-  if (!choice?.message) throw new Error("AI Gateway returned a missing completion choice");
+  if (!choice?.message) throw new DiagnosticError("AI Gateway returned a missing completion choice");
   if (choice.message.refusal) throw new AiResponseParseError("OpenAI refused the extraction");
   if (choice.finish_reason !== "stop") {
-    throw new Error("AI Gateway returned an incomplete completion");
+    throw new DiagnosticError("AI Gateway returned an incomplete completion");
   }
   return choice.message.content ?? undefined;
 }
@@ -100,7 +105,7 @@ async function parseJson(content: string | undefined): Promise<AiSummary> {
       extractedText: typeof data.extractedText === "string" ? data.extractedText : undefined,
     } satisfies AiSummary;
   } catch (error) {
-    console.error("Failed to parse AI JSON", error, content);
+    console.error(failure("Failed to parse AI JSON", error));
     return JSON_FALLBACK;
   }
 }
@@ -138,7 +143,7 @@ export async function extractTextFromImage(
 
   const parsed = content ? JSON.parse(content) : null;
   if (typeof parsed?.extractedText !== "string") {
-    throw new Error("AI Gateway returned no image extraction");
+    throw new DiagnosticError("AI Gateway returned no image extraction");
   }
   return parsed.extractedText;
 }
@@ -206,7 +211,8 @@ export async function generateSummary(
     });
     return parseJson(content);
   } catch (error) {
-    console.error("generateSummary failed", error);
+    console.error(failure("generateSummary failed", error));
+    if (isGatewayAuthError(error)) throw error;
     return JSON_FALLBACK;
   }
 }
@@ -245,23 +251,8 @@ function buildEventInput(event: unknown, pubDate: string): CalendarEventInput {
  * answered and we could not use the answer. Neither may be confused with the model
  * legitimately reporting no events — that is an empty array, not a throw.
  */
-export class AiResponseParseError extends Error {
-  /** Raw model payload, kept off the message so logs stay bounded. */
-  readonly payload?: string;
-
-  constructor(message: string, options?: { cause?: unknown; payload?: string }) {
-    super(message, { cause: options?.cause });
-    this.name = "AiResponseParseError";
-    this.payload = options?.payload;
-  }
-}
-
-const PAYLOAD_SNIPPET_LENGTH = 200;
-
-function snippet(content: string): string {
-  return content.length > PAYLOAD_SNIPPET_LENGTH
-    ? `${content.slice(0, PAYLOAD_SNIPPET_LENGTH)}…`
-    : content;
+export class AiResponseParseError extends DiagnosticError {
+  override name = "AiResponseParseError";
 }
 
 async function parseEventJsonArray(content: string | undefined, pubDate: string): Promise<CalendarEventInput[]> {
@@ -271,18 +262,12 @@ async function parseEventJsonArray(content: string | undefined, pubDate: string)
   let data: unknown;
   try {
     data = JSON.parse(content);
-  } catch (error) {
-    throw new AiResponseParseError(`Failed to parse event JSON: ${snippet(content)}`, {
-      cause: error,
-      payload: content,
-    });
+  } catch {
+    throw new AiResponseParseError("Failed to parse event JSON");
   }
   const events = (data as { events?: unknown })?.events;
   if (!Array.isArray(events)) {
-    throw new AiResponseParseError(
-      `Unexpected response format: missing events array: ${snippet(content)}`,
-      { payload: content },
-    );
+    throw new AiResponseParseError("Unexpected response format: missing events array");
   }
   // An empty array is the model's genuine "no events" answer.
   return events.map((event) => buildEventInput(event, pubDate));
@@ -374,7 +359,7 @@ export async function generateEventInfos(
       schema,
     });
   } catch (error) {
-    console.error("generateEventInfos failed", error);
+    console.error(failure("generateEventInfos failed", error));
     throw error;
   }
 

@@ -1,5 +1,5 @@
 import {
-  AiResponseParseError, GatewayHttpError, ImageRejectedError,
+  AiResponseParseError, GatewayHttpError, ImageRejectedError, isGatewayAuthError,
   extractTextFromImage, generateEventInfos, generateSummary, type AiEnv,
 } from "./lib/ai.js";
 import {
@@ -13,7 +13,8 @@ import {
 } from "./lib/calendar.js";
 import { isDuplicate, computeHash } from "./lib/dedupe.js";
 import { sendNotification } from "./lib/telegram.js";
-import { fetchAttachmentImage, fetchRssFeed, imageErrorClass } from "./lib/knue.js";
+import { DiagnosticError, errorClass, failure, logItemId } from "./lib/diagnostics.js";
+import { fetchAttachmentImage, fetchRssFeed } from "./lib/knue.js";
 import { parseRss } from "./lib/rss.js";
 import { addStats, EMPTY_STATS, formatHarvestSummary, type HarvestStats } from "./lib/summary.js";
 import {
@@ -79,8 +80,9 @@ function recordItemError(stats: HarvestStats, error: unknown, message: string): 
     stats.deferred += 1;
     return;
   }
-  console.error(message, error);
-  stats.itemFailed += 1;
+  console.error(failure(message, error));
+  if (isGatewayAuthError(error)) stats.aiAuthFailed += 1;
+  else stats.itemFailed += 1;
 }
 
 function claimAttempt(budget: HarvestBudget): boolean {
@@ -102,22 +104,24 @@ async function enrichItem(
       previewText = await extractTextFromImage(env, image);
     } catch (error) {
       const cause = error instanceof GatewayHttpError ? `HTTP ${error.status}`
-        : error instanceof ImageRejectedError ? error.reason : imageErrorClass(error);
+        : error instanceof ImageRejectedError ? error.reason : errorClass(error);
       const details = `cause=${cause} type=${image.mimeType} bytes=${image.byteLength}`;
       // Trace: AC-1, AC-3 — only input rejections justify losing the image permanently.
       if (error instanceof ImageRejectedError ||
           (error instanceof GatewayHttpError && [400, 413, 415, 422].includes(error.status))) {
-        console.warn(`Skipping announcement image for item ${item.id} ${details}`);
+        console.warn(`Skipping announcement image for item ${logItemId(item.id)} ${details}`);
       } else {
-        throw new Error(`Announcement image extraction failed; retry the post ${details}`);
+        const message = `Announcement image extraction failed; retry the post ${details}`;
+        if (isGatewayAuthError(error)) throw new GatewayHttpError(error.status, message);
+        throw new DiagnosticError(message);
       }
     }
     if (previewText) {
-      console.log(`OCR extracted ${previewText.length} chars from image for item ${item.id}`);
+      console.log(`OCR extracted ${previewText.length} chars from image for item ${logItemId(item.id)}`);
     }
   }
 
-  const [summary, rawInputs] = await Promise.all([
+  const [summary, events] = await Promise.allSettled([
     generateSummary(env, {
       title: item.title,
       description: item.descriptionHtml,
@@ -131,8 +135,12 @@ async function enrichItem(
     generateEventInfos(env, item, previewText),
   ]);
 
-  const description = buildDescription(item, summary);
-  const eventInputs = rawInputs.map((raw) => ({ ...raw, description }));
+  // A late summary auth failure must take precedence over a fast event parse failure.
+  if (events.status === "rejected" && isGatewayAuthError(events.reason)) throw events.reason;
+  if (summary.status === "rejected") throw summary.reason;
+  if (events.status === "rejected") throw events.reason;
+  const description = buildDescription(item, summary.value);
+  const eventInputs = events.value.map((raw) => ({ ...raw, description }));
 
   return { eventInputs };
 }
@@ -168,7 +176,7 @@ async function validateEventGroup(
 
     const event: PreparedEvent = { input: splitEvent, hash, meta };
     if (await isDuplicate(existingEvents, splitEvent, { threshold, meta })) {
-      console.log(`Duplicate detected for ${itemId} event: ${splitEvent.title}`);
+      console.log(`Duplicate detected for item ${logItemId(itemId)}`);
       // Trace: AC-1, AC-2 — Preserve the same split indices as a retry.
       event.skipped = true;
     }
@@ -371,7 +379,7 @@ export async function run(
     try {
       await runFeed(env, feed, accessToken, existing, similarityThreshold, budget, stats, window);
     } catch (error) {
-      console.error(`Failed to process feed ${feed.id} (${feed.url})`, error);
+      console.error(failure(`Failed to process feed ${feed.id}`, error));
       stats.feedFailed += 1;
     }
     addStats(total, stats);
@@ -388,11 +396,11 @@ async function reachedFailureLimit(env: Env, feedId: string, itemId: string): Pr
     if (failures < MAX_CONSECUTIVE_ITEM_FAILURES) return false;
     // Trace: AC-2 — the third item-specific parse failure makes the item permanently skippable.
     console.warn(
-      `[${feedId}] Permanently skipped item ${itemId} after ${failures} consecutive parse failures`,
+      `[${feedId}] Permanently skipped item ${logItemId(itemId)} after ${failures} consecutive parse failures`,
     );
     return true;
   } catch (error) {
-    console.error(`Failed to record the failure of item ${itemId} (feed=${feedId})`, error);
+    console.error(failure(`Failed to record the failure of item ${logItemId(itemId)} (feed=${feedId})`, error));
     return false;
   }
 }
@@ -407,7 +415,7 @@ async function runFeed(
   stats: HarvestStats,
   window: CalendarWindow,
 ): Promise<void> {
-  const skippedItems: string[] = [];
+  let skippedItems = 0;
   const alreadyProcessedItems: string[] = [];
   const watermark = new WatermarkTracker();
   const seen = new Set<string>();
@@ -429,7 +437,7 @@ async function runFeed(
       stats.created += result.length;
       watermark.handled(nttNo);
     } catch (error) {
-      recordItemError(stats, error, `Failed to resume item ${nttNo} (feed=${feed.id})`);
+      recordItemError(stats, error, `Failed to resume item ${logItemId(nttNo)} (feed=${feed.id})`);
       watermark.retrySavedPlan(nttNo);
     }
   }
@@ -438,7 +446,7 @@ async function runFeed(
   try {
     items = parseRss(await fetchRssFeed(feed.url));
   } catch (error) {
-    console.error(`Failed to read RSS for feed ${feed.id} (${feed.url})`, error);
+    console.error(failure(`Failed to read RSS for feed ${feed.id}`, error));
     stats.rssFailed += 1;
     return;
   }
@@ -463,7 +471,7 @@ async function runFeed(
       }
 
       if (!isWithinLastWeek(item.pubDate)) {
-        skippedItems.push(`Item ${item.id} - pubDate ${item.pubDate}`);
+        skippedItems += 1;
         continue;
       }
 
@@ -487,7 +495,7 @@ async function runFeed(
       if (failureCount >= MAX_CONSECUTIVE_ITEM_FAILURES) {
         // Trace: AC-2 — a previously exhausted failure streak is never sent to AI again.
         console.warn(
-          `[${feed.id}] Permanently skipped item ${item.id} after ${failureCount} consecutive failures`,
+          `[${feed.id}] Permanently skipped item ${logItemId(item.id)} after ${failureCount} consecutive failures`,
         );
         stats.processed += 1;
         watermark.handled(item.id);
@@ -512,11 +520,7 @@ async function runFeed(
       stats.created += results.length;
       watermark.handled(item.id);
     } catch (error) {
-      // Separate the two abort causes in the logs: a parse failure means the model
-      // answered and we could not use it, which points at the prompt or schema rather
-      // than at the gateway being down.
-      const cause = error instanceof AiResponseParseError ? "unusable AI response" : "error";
-      recordItemError(stats, error, `Failed to process item ${item.id} (feed=${feed.id}) — ${cause}`);
+      recordItemError(stats, error, `Failed to process item ${logItemId(item.id)} (feed=${feed.id})`);
       if (covered) continue;
       if (error instanceof AiResponseParseError && await reachedFailureLimit(env, feed.id, item.id)) {
         watermark.handled(item.id);
@@ -528,15 +532,14 @@ async function runFeed(
 
   // Items above the new watermark are re-read next run — duplicate creation is already
   // blocked by validateEventGroup.
-  const nextWatermark = watermark.resolve(feed.id);
+  // Keep this feed's checkpoint unchanged throughout an authentication failure.
+  const nextWatermark = stats.aiAuthFailed ? null : watermark.resolve(feed.id);
   if (nextWatermark !== null) {
     await updateMaxProcessedId(env, feed.id, nextWatermark.toString());
   }
 
-  if (skippedItems.length > 0) {
-    console.log(
-      `[${feed.id}] Skipped ${skippedItems.length} items (older than 1 week):\n${skippedItems.join("\n")}`,
-    );
+  if (skippedItems > 0) {
+    console.log(`[${feed.id}] Skipped ${skippedItems} items (older than 1 week)`);
   }
 
   if (alreadyProcessedItems.length > 0) {
