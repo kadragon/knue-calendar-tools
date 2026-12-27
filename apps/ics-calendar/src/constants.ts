@@ -17,7 +17,7 @@ export const CALENDAR_CONFIG = {
 	name: "한국교원대학교 학사 일정",
 	prodId: "-//Github@kadragon//knue-ics-calendar//KO",
 	timezone: "Asia/Seoul",
-	url: "https://github.com/kadragon/knue-ics-calendar",
+	url: "https://github.com/kadragon/knue-calendar-tools",
 } as const;
 
 export const REQUEST_CONFIG = {
