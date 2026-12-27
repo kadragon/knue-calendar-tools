@@ -279,6 +279,29 @@ describe('one item through the real modules', () => {
       expect(state.plans.size).toBe(0);
     });
 
+    // Trace: AC-1 — Calendar stores the day after the last included date.
+    it.each(['first pass', 'retry'])('keeps different all-day deadlines with a shared start on %s', async (phase) => {
+      extracted = { ...extracted, startTime: null, endTime: null, endDate: '2026-04-22' };
+      const existing: GoogleCalendarEvent[] = [];
+      const post = (id: string) => processNewItem(env, FEED_ID, { ...item(), id }, 'token', existing, 0.85);
+      if (phase === 'retry') {
+        insert = () => new Response(null, { status: 503 });
+        await expect(post('70')).rejects.toThrow('503');
+      }
+
+      insert = (_id, event) => Response.json(event);
+      extracted.endDate = '2026-04-21';
+      await post('71');
+      extracted.endDate = '2026-04-22';
+      await post('70');
+      await post('72');
+
+      expect(existing.map(event => event.end?.date)).toEqual(['2026-04-22', '2026-04-23']);
+      expect(state.records.get('70')?.eventId).toBe(existing[1].id);
+      expect(state.records.get('72')?.eventId).toBe('duplicate-skip');
+      expect(sentTo('https://api.telegram.org/')).toHaveLength(2);
+    });
+
     it('finishes a saved plan without duplicating another post that succeeded meanwhile', async () => {
       await useServiceAccount();
       const listed: GoogleCalendarEvent[] = [];

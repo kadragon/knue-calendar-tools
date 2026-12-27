@@ -245,9 +245,8 @@ export async function createEvent(
     end = { dateTime: endDateTime };
   } else {
     // All-day event
-    const endDateExclusive = addDays(endDate, 1);
     start = { date: startDate };
-    end = { date: endDateExclusive };
+    end = { date: exclusiveEndDate(endDate) };
   }
 
   const body: Record<string, unknown> = {
@@ -344,8 +343,8 @@ export function eventUrl(env: CalendarEnv, event: GoogleCalendarEvent): string {
   return `https://calendar.google.com/calendar/u/0/r/event?eid=${eid}`;
 }
 
-function addDays(date: string, days: number): string {
+export function exclusiveEndDate(date: string): string {
   const base = new Date(`${date}T00:00:00Z`);
-  base.setUTCDate(base.getUTCDate() + days);
+  base.setUTCDate(base.getUTCDate() + 1);
   return base.toISOString().slice(0, 10);
 }
