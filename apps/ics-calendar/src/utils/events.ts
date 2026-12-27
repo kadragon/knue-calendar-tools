@@ -6,9 +6,23 @@ const displayKey = (event: Event) =>
 export function deduplicateEvents(events: Event[]): Event[] {
 	const titlesByDisplay = new Map<string, Set<string>>();
 	const unique = events.filter((event) => {
+		const title = event.fullTitle ?? event.title;
+		// Only discard the annual one-day fallback when the next March view
+		// confirms both endpoints. An actual single-day row has no possibleEnd.
+		const possibleEnd = event.possibleEnd;
+		if (
+			possibleEnd &&
+			events.some(
+				(other) =>
+					(other.fullTitle ?? other.title) === title &&
+					other.start.getTime() === event.start.getTime() &&
+					other.end.getTime() === possibleEnd.getTime(),
+			)
+		) {
+			return false;
+		}
 		const key = displayKey(event);
 		const titles = titlesByDisplay.get(key) ?? new Set<string>();
-		const title = event.fullTitle ?? event.title;
 		if (titles.has(title)) return false;
 		titles.add(title);
 		titlesByDisplay.set(key, titles);

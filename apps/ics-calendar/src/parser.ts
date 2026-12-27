@@ -149,8 +149,14 @@ export async function getEventsFromSite(currentYear: number): Promise<Event[]> {
 				const startDate = toCalendarDate(startIso);
 				if (!startDate) return;
 				const endDate = toCalendarDate(endIso);
+				const possibleEnd =
+					hasClass(table, PARSER_CONFIG.yearTableClass) &&
+					startIso.slice(0, 7) > endIso.slice(0, 7)
+						? toCalendarDate(`${currentYear + 1}${endIso.slice(4)}`)
+						: null;
 
 				events.push({
+					...(possibleEnd && { possibleEnd }),
 					start: startDate,
 					end: endDate && endDate >= startDate ? endDate : startDate,
 					title,

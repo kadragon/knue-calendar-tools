@@ -73,3 +73,45 @@ describe.each([
 		expect(await kv.get("latest")).toBeNull();
 	});
 });
+
+it.each([
+	["only the range", "", ["20231223", "20240302"]],
+	["a separate one-day row", "12 . 23", ["20231223", "20231223", "20240302"]],
+	[
+		"an unconfirmed end",
+		"12 . 23 - 03 . 05",
+		["20231223", "20231223", "20240302"],
+	],
+] as const)(
+	"reconciles a winter range with the March view and %s",
+	async (_, extra, expected) => {
+		const row = "<tr><td>12 . 23 - 03 . 02</td><td>Winter</td></tr>";
+		const additional = extra ? `<tr><td>${extra}</td><td>Winter</td></tr>` : "";
+		const annual = `<table class="more_year">${row}${additional}</table>`;
+		const march = `<table class="more_month">${row}</table><table class="more_year"></table>`;
+		const kv = new MockKVNamespace();
+		const cache = installMockCaches();
+		vi.stubGlobal(
+			"fetch",
+			async (url: string) =>
+				new Response(url.includes("searchY=2023") ? annual : march),
+		);
+		try {
+			const response = await worker.fetch(
+				createMockRequest(),
+				{ KNUE_CAL_KV: kv as unknown as KVNamespace },
+				createMockExecutionContext(),
+			);
+			const ics = await response.text();
+			expect(ics.match(/DTSTART;VALUE=DATE:\d+/g)).toEqual(
+				expected.map((date) => `DTSTART;VALUE=DATE:${date}`),
+			);
+			expect(ics).toContain("SUMMARY:Winter 시작");
+			expect(ics).toContain("SUMMARY:Winter 종료");
+			expect(await kv.get("latest")).toBe(ics);
+		} finally {
+			cache.restore();
+			vi.unstubAllGlobals();
+		}
+	},
+);
