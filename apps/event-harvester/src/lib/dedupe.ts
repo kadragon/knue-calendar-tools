@@ -36,15 +36,31 @@ function normalizeText(text: string | undefined): string {
   return (text ?? "").replace(/\s+/g, " ").trim();
 }
 
-// Trace: AC-2 — splitLongEvent can omit a different year on a saved plan and a retry.
-// Anchor the abbreviated endpoint to the marker's day, including December/January.
-function expandSplitDate(title: string, day: string): string {
+// Trace: AC-1, AC-2 — Only infer the nearest year for plans and markers without the original date.
+function expandSplitDate(title: string, day: string, otherDate?: string): string {
   return title.replace(/ \((~?)(\d{2}-\d{2})(~?)\)$/, (suffix, before, date, after) => {
     if (before === after) return suffix;
+    if (otherDate?.slice(5) === date) return ` (${before}${otherDate}${after})`;
     let year = Number(day.slice(0, 4));
     if (before && date < day.slice(5)) year++;
     if (after && date > day.slice(5)) year--;
     return ` (${before}${year}-${date}${after})`;
+  });
+}
+
+// A legacy short label alone cannot prove a multi-year span. Its companion
+// marker shows the full date of this day, since the two years differ.
+function hasLegacyPair(
+  existing: GoogleCalendarEvent[], title: string, day: string, otherDate: string,
+): boolean {
+  const start = day < otherDate;
+  const suffix = start ? ` (~${otherDate.slice(5)})` : ` (${otherDate.slice(5)}~)`;
+  if (!title.endsWith(suffix)) return false;
+  const companion = title.slice(0, -suffix.length) + (start ? ` (${day}~)` : ` (~${day})`);
+  return existing.some(event => {
+    if (normalizeText(event.summary) !== companion) return false;
+    const range = getEventTimeRange(event);
+    return (range ? koreanDate(range.start) : event.start?.date) === otherDate;
   });
 }
 
@@ -164,7 +180,7 @@ export async function isDuplicate(
 ): Promise<boolean> {
   const day = candidate.startDate;
   const normalizedTitle = normalizeText(candidate.title);
-  const expandedTitle = expandSplitDate(normalizedTitle, day);
+  const expandedTitle = expandSplitDate(normalizedTitle, day, candidate.splitOtherDate);
   const normalizedDescription = comparableDescription(candidate.description);
   const inputTimeRange = getInputTimeRange(candidate, day);
 
@@ -207,8 +223,12 @@ export async function isDuplicate(
     // 4. Compare title and description similarity. The links are left out: they differ by a few
     // digits between posts, so they make short descriptions of different events look alike.
     const listedTitle = normalizeText(event.summary);
-    const titleScore = expandedTitle === expandSplitDate(listedTitle, day)
-      ? 1 : normalizedLevenshtein(normalizedTitle, listedTitle);
+    const listedDate = event.extendedProperties?.private?.splitOtherDate;
+    const exactTitle = expandedTitle === expandSplitDate(listedTitle, day, listedDate)
+      || (!listedDate && candidate.splitOtherDate
+        && expandedTitle === expandSplitDate(listedTitle, day, candidate.splitOtherDate)
+        && hasLegacyPair(existing, listedTitle, day, candidate.splitOtherDate));
+    const titleScore = exactTitle ? 1 : normalizedLevenshtein(normalizedTitle, listedTitle);
     // Two empty texts score 1, so ignore descriptions with only links or a failure message.
     const descScore = normalizedDescription === "" ? 0 : normalizedLevenshtein(
       normalizedDescription,

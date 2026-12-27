@@ -214,8 +214,14 @@ describe("timeRangesOverlap", () => {
 });
 
 describe("isDuplicate - split events", () => {
-  it("recognizes distant markers across Korean New Year in either retry order", async () => {
-    const input = { title: "연수", description: "", startDate: "2027-02-10", endDate: "2027-02-14" };
+  // Trace: AC-1 — Older Calendar listings contain only the display titles.
+  it.each([
+    ["2027-02-10", "2027-02-14", "2027-02-11", "2027-02-15"],
+    ["2026-12-15", "2027-12-20", "2026-12-16", "2027-12-21"],
+  ])("recognizes distant markers across Korean New Year in either retry order (%s to %s)", async (
+    startDate, endDate, startExclusive, endExclusive,
+  ) => {
+    const input = { title: "연수", description: "", startDate, endDate };
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
       vi.setSystemTime(new Date("2026-12-31T14:59:00Z"));
@@ -225,7 +231,7 @@ describe("isDuplicate - split events", () => {
       for (const [saved, incoming] of [[before, after], [after, before]]) {
         const listed = saved.map((part, i) => ({
           id: String(i), summary: part.title, start: { date: part.startDate },
-          end: { date: i === 0 ? "2027-02-11" : "2027-02-15" },
+          end: { date: i === 0 ? startExclusive : endExclusive },
         }));
         expect(await Promise.all(incoming.map(part => isDuplicate(listed, part, { threshold: 0.85 }))))
           .toEqual([true, true]);
@@ -233,6 +239,22 @@ describe("isDuplicate - split events", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it.each([
+    [undefined, false],
+    ["2026-12-20", false],
+    ["2027-12-20", true],
+  ] as const)("checks a lone marker against its stored endpoint (%s)", async (splitOtherDate, expected) => {
+    const day = "2026-12-15";
+    const listed = [{
+      id: "1", summary: "연수 (~12-20)", start: { date: day },
+      extendedProperties: { private: splitOtherDate ? { splitOtherDate } : {} },
+    }];
+    const candidate = {
+      title: "연수 (~2027-12-20)", description: "", startDate: day, endDate: day, splitOtherDate: "2027-12-20",
+    };
+    expect(await isDuplicate(listed, candidate, { threshold: 0.85 })).toBe(expected);
   });
 
   it.each([

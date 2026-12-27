@@ -36,6 +36,7 @@ startDate: string; // YYYY-MM-DD
 endDate: string; // YYYY-MM-DD
   startTime?: string; // HH:MM (optional, if not provided, allday)
   endTime?: string; // HH:MM (optional)
+  splitOtherDate?: string; // Original opposite endpoint (YYYY-MM-DD) for split markers
 }
 
 export interface ProcessedRecord {

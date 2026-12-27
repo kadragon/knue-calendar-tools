@@ -108,6 +108,7 @@ export function splitLongEvent(eventInput: CalendarEventInput): CalendarEventInp
   const startEvent: CalendarEventInput = {
     ...eventInput,
     title: `${eventInput.title} (~${formattedEndDate})`,
+    splitOtherDate: endDate,
     endDate: startDate,
     endTime: startTime && (endTime ?? startTime),
   };
@@ -115,6 +116,7 @@ export function splitLongEvent(eventInput: CalendarEventInput): CalendarEventInp
   const endEvent: CalendarEventInput = {
     ...eventInput,
     title: `${eventInput.title} (${formattedStartDate}~)`,
+    splitOtherDate: startDate,
     startDate: endDate,
     startTime: endTime && (startTime ?? endTime),
   };
