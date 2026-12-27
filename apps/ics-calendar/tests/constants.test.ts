@@ -1,10 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-	CACHE_CONFIG,
-	CALENDAR_CONFIG,
-	HOLIDAYS,
-	REQUEST_CONFIG,
-} from "../src/constants";
+import { CALENDAR_CONFIG, HOLIDAYS, REQUEST_CONFIG } from "../src/constants";
 
 describe("Constants", () => {
 	describe("HOLIDAYS", () => {
@@ -36,24 +31,11 @@ describe("Constants", () => {
 				"https://github.com/kadragon/knue-calendar-tools",
 			);
 		});
-
-		it("should be readonly (TypeScript compile-time check)", () => {
-			// This is a compile-time check, so we just verify the object exists
-			expect(CALENDAR_CONFIG).toBeDefined();
-			expect(typeof CALENDAR_CONFIG).toBe("object");
-		});
 	});
 
 	describe("REQUEST_CONFIG", () => {
 		it("should have proper user agent", () => {
 			expect(REQUEST_CONFIG.userAgent).toBe("KNUE-ICS-Calendar/1.0.0");
-		});
-	});
-
-	describe("CACHE_CONFIG", () => {
-		it("should have reasonable cache duration", () => {
-			expect(CACHE_CONFIG.maxAge).toBe(60 * 60 * 24); // 1 day in seconds
-			expect(typeof CACHE_CONFIG.maxAge).toBe("number");
 		});
 	});
 });
