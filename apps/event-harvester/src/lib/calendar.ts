@@ -262,6 +262,7 @@ export async function createEvent(
         summaryHash: meta.hash,
         feedId: meta.feedId,
         knueHarvestId: eventId,
+        splitOtherDate: input.splitOtherDate,
       },
     },
   };

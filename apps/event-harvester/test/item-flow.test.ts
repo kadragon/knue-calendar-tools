@@ -321,6 +321,30 @@ describe('one item through the real modules', () => {
       expect(state.plans.size).toBe(0);
     });
 
+    // Trace: AC-2, AC-3 — A retry must use the saved labels, dates and insert ID.
+    it('keeps both endpoints of a 370-day event through a New Year retry', async () => {
+      vi.setSystemTime(new Date('2026-12-31T14:59:00Z'));
+      extracted = {
+        title: '연수', description: '설명', startDate: '2026-12-15', endDate: '2027-12-20',
+      };
+      insert = () => new Response(null, { status: 503 });
+      await expect(process(item())).rejects.toThrow('503');
+      const failed = JSON.parse(sentTo(EVENTS_URL)[0].init.body as string);
+
+      vi.setSystemTime(new Date('2026-12-31T15:15:00Z'));
+      insert = (_id, event) => Response.json(event);
+      const existing: GoogleCalendarEvent[] = [];
+      await processNewItem(env, FEED_ID, item(), 'token', existing, 0.85);
+      expect(existing[0].id).toBe(failed.id);
+      expect(existing.map(event => event.summary)).toEqual(['연수 (~2027-12-20)', '연수 (12-15~)']);
+      expect(existing.map(event => event.extendedProperties?.private?.splitOtherDate))
+        .toEqual(['2027-12-20', '2026-12-15']);
+
+      await processNewItem(env, FEED_ID, { ...item(), id: '71' }, 'token', existing, 0.85);
+      expect(state.records.get('71')?.eventId).toBe('duplicate-skip');
+      expect(sentTo(EVENTS_URL)).toHaveLength(3);
+    });
+
     // Trace: AC-1 — Calendar stores the day after the last included date.
     it.each(['first pass', 'retry'])('keeps different all-day deadlines with a shared start on %s', async (phase) => {
       extracted = { ...extracted, startTime: null, endTime: null, endDate: '2026-04-22' };
