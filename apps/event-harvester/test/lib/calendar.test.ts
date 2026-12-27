@@ -108,6 +108,25 @@ describe('Calendar Module', () => {
       expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 
+    it('includes events from the next page of the calendar', async () => {
+      const first = { id: 'event1', summary: 'First event' };
+      const second = { id: 'event2', summary: 'Second event' };
+      fetchMock
+        .mockResolvedValueOnce(Response.json({ items: [first], nextPageToken: 'next' }))
+        .mockImplementationOnce(async (url: string) => {
+          const params = new URL(url).searchParams;
+          return Response.json({ items: params.get('pageToken') === 'next' ? [second] : [] });
+        });
+
+      const events = await listEvents(mockEnv, 'test-token', {
+        timeMin: '2023-01-01T00:00:00Z',
+        timeMax: '2023-12-31T23:59:59Z',
+      });
+
+      expect(events).toEqual([first, second]);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
     it('should return empty array when no events', async () => {
       fetchMock.mockResolvedValueOnce({
         ok: true,
@@ -253,12 +272,16 @@ describe('Calendar Module', () => {
         );
       });
 
-      it('AC-4: rejects a conflict with an event owned by a different post', async () => {
+      it.each([
+        ['another post', '456', 'bbs28', 'confirmed'],
+        ['another feed', '123', 'bbs50', 'confirmed'],
+        ['a cancelled event', '123', 'bbs28', 'cancelled'],
+      ])('AC-4: rejects a conflict with %s', async (_reason, nttNo, feedId, status) => {
         fetchMock
           .mockResolvedValueOnce(new Response(null, { status: 409 }))
           .mockResolvedValueOnce(Response.json({
-            id: eventId,
-            extendedProperties: { private: { knueHarvestId: eventId, nttNo: '456', feedId: 'bbs28' } },
+            id: eventId, status,
+            extendedProperties: { private: { knueHarvestId: eventId, nttNo, feedId } },
           }));
 
         await expect(createEvent(mockEnv, 'test-token', { eventId, input, meta }))

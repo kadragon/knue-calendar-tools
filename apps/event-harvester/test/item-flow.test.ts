@@ -335,6 +335,19 @@ describe('one item through the real modules', () => {
       expect(sentTo('https://api.telegram.org/')).toHaveLength(2);
     });
 
+    it('keeps unrelated posts with the same number in different feeds distinct', async () => {
+      const existing: GoogleCalendarEvent[] = [];
+      insert = (_id, event) => Response.json(event);
+      await processNewItem(env, 'bbs50', item(), 'token', existing, 0.85);
+
+      extracted = { ...extracted, title: 'Workshop', startDate: '2026-04-22', endDate: '2026-04-22' };
+      await processNewItem(env, FEED_ID, item(), 'token', existing, 0.85);
+
+      const inserts = sentTo(EVENTS_URL).map(({ init }) => JSON.parse(init.body as string));
+      expect(inserts.map(event => event.summary)).toEqual(['세미나', 'Workshop']);
+      expect(inserts[1].id).not.toBe(inserts[0].id);
+    });
+
     it('finishes a saved plan without duplicating another post that succeeded meanwhile', async () => {
       await useServiceAccount();
       const listed: GoogleCalendarEvent[] = [];
@@ -374,13 +387,13 @@ describe('one item through the real modules', () => {
         ...first, id: 'other', extendedProperties: { private: { feedId: FEED_ID, nttNo: '71' } },
       }];
       const retry = () => processNewItem(env, FEED_ID, item(), 'token', existing, 0.85);
-      insert = (_id, event) => 'summary' in event && event.summary === 'Third'
+      insert = (id, event) => 'summary' in event && event.summary === 'Third'
         ? new Response(null, { status: 503 })
-        : Response.json(event);
+        : Response.json({ ...event, htmlLink: `https://calendar.test/${id}` });
       await expect(retry()).rejects.toThrow('503');
       expect(sentTo('https://api.telegram.org/')).toHaveLength(0);
 
-      insert = (_id, event) => Response.json(event);
+      insert = (id, event) => Response.json({ ...event, htmlLink: `https://calendar.test/${id}` });
       expect(await retry()).toHaveLength(2);
       const attempts = sentTo(EVENTS_URL).map(({ init }) => JSON.parse(init.body as string));
       expect(attempts.map(({ summary }) => summary)).toEqual([first.summary, 'Second', 'Third', 'Third']);
@@ -388,6 +401,8 @@ describe('one item through the real modules', () => {
       expect(attempts[3].id).toBe(attempts[2].id);
       const alerts = sentTo('https://api.telegram.org/').map(({ init }) => JSON.parse(init.body as string).text);
       expect(alerts).toEqual([expect.stringContaining('Second'), expect.stringContaining('Third')]);
+      expect(alerts[0].replaceAll('\\', '')).toContain(`[바로가기](https://calendar.test/${attempts[1].id})`);
+      expect(alerts[1].replaceAll('\\', '')).toContain(`[바로가기](https://calendar.test/${attempts[3].id})`);
     });
 
     it('sends the whole event with its source properties and attachment', async () => {
