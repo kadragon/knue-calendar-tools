@@ -24,12 +24,12 @@ describe('index.ts Core Functions', () => {
     });
 
     it('AC-3: should return today ISO date when given empty string', () => {
-      const today = new Date().toISOString().slice(0, 10);
+      const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' });
       expect(normalizeDate('')).toBe(today);
     });
 
     it('AC-4: should return today ISO date when given invalid date', () => {
-      const today = new Date().toISOString().slice(0, 10);
+      const today = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Seoul' });
       expect(normalizeDate('invalid-date')).toBe(today);
     });
 
@@ -94,6 +94,22 @@ describe('index.ts Core Functions', () => {
       expect(isWithinLastWeek('2024-02-29')).toBe(false);
       expect(isWithinLastWeek('2025-11-27')).toBe(true);
       expect(isWithinLastWeek('2025-11-28')).toBe(false);
+    });
+
+    it('includes a seven-day-old morning post expressed with a time zone', () => {
+      vi.setSystemTime(new Date('2026-01-08T10:00:00+09:00'));
+      expect(isWithinLastWeek('Thu, 01 Jan 2026 08:00:00 +0900')).toBe(true);
+      expect(isWithinLastWeek('2025-12-31T23:00:00Z')).toBe(true);
+    });
+
+    it('moves the publication window at midnight in Korea', () => {
+      vi.setSystemTime(new Date('2026-01-08T23:59:59+09:00'));
+      expect(isWithinLastWeek('2026-01-01')).toBe(true);
+      expect(isWithinLastWeek('2026-02-08')).toBe(false);
+      vi.setSystemTime(new Date('2026-01-09T00:00:00+09:00'));
+      expect(isWithinLastWeek('2026-01-01')).toBe(false);
+      expect(isWithinLastWeek('2026-02-08')).toBe(true);
+      expect(normalizeDate('invalid-date')).toBe('2026-01-09');
     });
 
     it('should correctly handle edge case: exactly 7 days ago', () => {
