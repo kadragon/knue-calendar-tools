@@ -302,6 +302,13 @@ describe('index.ts Core Functions', () => {
       vi.useRealTimers();
     });
 
+    it('labels split dates using the current year in Korea on New Year’s Day', () => {
+      vi.setSystemTime(new Date('2026-01-01T00:15:00+09:00'));
+      const parts = splitLongEvent({ ...baseEvent, startDate: '2025-12-30', endDate: '2026-01-04' });
+
+      expect(parts.map(part => part.title)).toEqual(['학술제 (~01-04)', '학술제 (2025-12-30~)']);
+    });
+
     it('should not split 1-day event', () => {
       const result = splitLongEvent(baseEvent);
       expect(result).toHaveLength(1);

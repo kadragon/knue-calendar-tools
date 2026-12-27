@@ -63,9 +63,8 @@ export function formatDateForDisplay(date: string): string {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
     throw new Error(`formatDateForDisplay: expected YYYY-MM-DD, got "${date}"`);
   }
-  const currentYear = new Date().getFullYear();
-  const dateYear = parseInt(date.substring(0, 4), 10);
-  return dateYear === currentYear ? date.substring(5) : date;
+  const currentYear = koreanDate(new Date()).slice(0, 4);
+  return date.slice(0, 4) === currentYear ? date.substring(5) : date;
 }
 
 export function calculateDaysDuration(startDate: string, endDate: string): number {
