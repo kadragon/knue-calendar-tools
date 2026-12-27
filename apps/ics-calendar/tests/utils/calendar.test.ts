@@ -129,6 +129,20 @@ describe("Calendar Utility", () => {
 		expect(endEvent.summary()).toBe("테스트 기간 종료 (3. 1.~)");
 	});
 
+	it("keeps separate UIDs for matching titles and starts with different deadlines", async () => {
+		const calendar = await createCalendarWithEvents(
+			["2026-04-21", "2026-04-22"].map((end) => ({
+				title: "Registration",
+				start: new Date("2026-04-20"),
+				end: new Date(end),
+			})),
+		);
+
+		const events = calendar.events();
+		expect(events).toHaveLength(2);
+		expect(events[0].id()).not.toBe(events[1].id());
+	});
+
 	it("should give each event the same UID on every generation", async () => {
 		const uids = async () =>
 			(await createCalendarWithEvents([...mockEvents, mockLongEvent]))
