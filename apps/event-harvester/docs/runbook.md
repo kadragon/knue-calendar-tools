@@ -62,7 +62,20 @@ Each completed run logs one line made only of counts and fixed reason codes:
 
 - `created=0` with `status=clean` means no failure or deferral was observed. It does not prove every source notice reached the harvester.
 - `status=attention` lists the reason codes: `rss_failed` (feed fetch or parse), `item_failed` (a notice or saved plan failed this run), `feed_failed` (any other feed-level error), `deferred` (left for the next run by the attempt or time budget).
-- Counts stay visible when some events were created. Retry behavior is unchanged.
+- Counts stay visible when some events were created. When AI Gateway returns 401 or 403, the summary includes an extra `ai_auth_failed` count and reason. Each affected post counts once, separately from `item_failed`.
+
+### AI Gateway authentication failure
+
+If new notices stop appearing, search Workers Logs for `ai_auth_failed`. A run with one affected image post logs lines like these:
+
+```text
+Failed to process item 70 (feed=bbs28) — Announcement image extraction failed; retry the post cause=HTTP 401 type=image/png bytes=8
+Harvest summary created=0 processed=0 rss_failed=0 item_failed=0 ai_auth_failed=1 feed_failed=0 deferred=0 status=attention reasons=ai_auth_failed
+```
+
+For text posts, look for `generateSummary failed — AI Gateway request failed (401)` or `generateEventInfos failed — AI Gateway request failed (403)`. Either status can occur at any stage.
+
+Replace the provider key stored in AI Gateway. The next scheduled run retries automatically while the notice is still in the feed and within the normal age window. No state reset is needed. The affected feed keeps its watermark, and these failures never consume the per-item parse budget, discard the image or create an event with a fallback summary. Confirm that `ai_auth_failed` disappears on the next run that processes notices.
 
 ## State initialization and production cutover
 

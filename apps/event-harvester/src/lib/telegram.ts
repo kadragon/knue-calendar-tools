@@ -1,5 +1,6 @@
 // GENERATED FROM SPEC-TELEGRAM-NOTIFICATION-001
 
+import { failure } from './diagnostics.js';
 import { TelegramNotificationPayload } from '../types.js';
 
 interface Env {
@@ -70,7 +71,7 @@ export async function sendNotification(
     console.log('[Telegram] Notification sent successfully');
   } catch (error) {
     // AC-3: Log network errors and continue
-    console.error('[Telegram] Error sending notification:', error instanceof Error ? error.name : 'error');
+    console.error(failure('[Telegram] Error sending notification', error));
     return;
   }
 }

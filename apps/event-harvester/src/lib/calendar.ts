@@ -1,3 +1,4 @@
+import { DiagnosticError, failure } from "./diagnostics.js";
 import type { CalendarEventInput, ProcessedRecord, GoogleCalendarAttachment } from "../types.js";
 
 interface ServiceAccount {
@@ -102,11 +103,11 @@ function parseServiceAccount(env: CalendarEnv): ServiceAccount {
   try {
     const parsed = JSON.parse(env.GOOGLE_SERVICE_ACCOUNT_JSON) as ServiceAccount;
     if (!parsed.client_email || !parsed.private_key) {
-      throw new Error("Invalid service account JSON");
+      throw new DiagnosticError("Invalid service account JSON");
     }
     return parsed;
   } catch {
-    throw new Error("Invalid service account JSON");
+    throw new DiagnosticError("Invalid service account JSON");
   }
 }
 
@@ -138,7 +139,7 @@ export async function obtainAccessToken(env: CalendarEnv): Promise<string> {
 
   if (!response.ok) {
     await response.body?.cancel();
-    throw new Error(`Google OAuth error: ${response.status}`);
+    throw new DiagnosticError(`Google OAuth error: ${response.status}`);
   }
 
   const data = (await response.json()) as AccessTokenResponse;
@@ -176,9 +177,8 @@ export async function listEvents(
       },
     });
     if (!response.ok) {
-      const errorText = await response.text();
-      console.error("Failed to list events", response.status, errorText);
-      throw new Error(`Google Calendar list error ${response.status}`);
+      console.error(`Failed to list events — HTTP ${response.status}`);
+      throw new DiagnosticError(`Google Calendar list error ${response.status}`);
     }
 
     const data = (await response.json()) as {
@@ -206,12 +206,12 @@ export async function isEventDeleted(
       headers: { Authorization: `Bearer ${token}` },
     });
     if (response.status === 404 || response.status === 410) return true;
-    if (!response.ok) throw new Error(`Calendar lookup error ${response.status}`);
+    if (!response.ok) throw new DiagnosticError(`Calendar lookup error ${response.status}`);
     const event = await response.json() as GoogleCalendarEvent;
     return event.id === eventId && event.status === "cancelled";
   } catch (error) {
     // A failed check must not discard an alert after the plan has completed.
-    console.warn("Could not check saved event for deletion", error);
+    console.warn(failure("Could not check saved event for deletion", error));
     return false;
   }
 }
@@ -286,13 +286,13 @@ export async function createEvent(
       signal,
       headers: { Authorization: `Bearer ${token}` },
     });
-    if (!existing.ok) throw new Error(`Google Calendar conflict lookup error ${existing.status}`);
+    if (!existing.ok) throw new DiagnosticError(`Google Calendar conflict lookup error ${existing.status}`);
 
     const event = await existing.json() as GoogleCalendarEvent;
     const properties = event?.extendedProperties?.private;
     if (event?.id !== eventId || event.status === "cancelled" || properties?.knueHarvestId !== eventId ||
         properties.nttNo !== meta.nttNo || properties.feedId !== meta.feedId) {
-      throw new Error("Google Calendar event ownership mismatch");
+      throw new DiagnosticError("Google Calendar event ownership mismatch");
     }
     return { ...event, recovered: true };
   };
@@ -314,7 +314,7 @@ export async function createEvent(
     // Trace: AC-1 — The gateway can fail after Calendar commits the insert.
     if (response.status === 502 || response.status === 504) {
       await response.body?.cancel();
-      throw new Error(`Google Calendar create error ${response.status}`);
+      throw new DiagnosticError(`Google Calendar create error ${response.status}`);
     }
     if (response.ok) event = await response.json() as GoogleCalendarEvent;
   } catch (error) {
@@ -330,13 +330,12 @@ export async function createEvent(
 
   if (response.status === 409) return lookupOwnedEvent(signal);
   if (!response.ok) {
-    const errorText = await response.text();
-    console.error("Failed to create calendar event", response.status, errorText);
-    throw new Error(`Google Calendar create error ${response.status}`);
+    console.error(`Failed to create calendar event — HTTP ${response.status}`);
+    throw new DiagnosticError(`Google Calendar create error ${response.status}`);
   }
 
   if (event?.id !== eventId) {
-    throw new Error("Google Calendar event ID mismatch");
+    throw new DiagnosticError("Google Calendar event ID mismatch");
   }
   return event;
 }

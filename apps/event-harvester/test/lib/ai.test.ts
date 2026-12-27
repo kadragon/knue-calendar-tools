@@ -104,6 +104,7 @@ describe('AI Module', () => {
     });
 
     it('should handle malformed JSON response', async () => {
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
       fetchMock.mockResolvedValueOnce(gatewayReply('invalid json'));
 
       const result = await generateSummary(mockEnv, {
@@ -113,6 +114,8 @@ describe('AI Module', () => {
         pubDate: '2023-01-01',
       });
 
+      expect(log).toHaveBeenCalledExactlyOnceWith('Failed to parse AI JSON — SyntaxError');
+      log.mockRestore();
       expect(result).toEqual({
         summary: '요약 정보를 생성하지 못했습니다.',
         highlights: [],

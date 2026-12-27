@@ -3,6 +3,7 @@ export interface HarvestStats {
   created: number;
   rssFailed: number;
   itemFailed: number;
+  aiAuthFailed: number;
   feedFailed: number;
   deferred: number;
 }
@@ -12,6 +13,7 @@ export const EMPTY_STATS: Readonly<HarvestStats> = {
   created: 0,
   rssFailed: 0,
   itemFailed: 0,
+  aiAuthFailed: 0,
   feedFailed: 0,
   deferred: 0,
 };
@@ -28,6 +30,7 @@ export function addStats(total: HarvestStats, part: Partial<HarvestStats>): void
 export function formatHarvestSummary(stats: HarvestStats): string {
   const reasons = [
     stats.rssFailed > 0 ? "rss_failed" : "",
+    stats.aiAuthFailed > 0 ? "ai_auth_failed" : "",
     stats.itemFailed > 0 ? "item_failed" : "",
     stats.feedFailed > 0 ? "feed_failed" : "",
     stats.deferred > 0 ? "deferred" : "",
@@ -38,6 +41,7 @@ export function formatHarvestSummary(stats: HarvestStats): string {
     `processed=${stats.processed}`,
     `rss_failed=${stats.rssFailed}`,
     `item_failed=${stats.itemFailed}`,
+    ...(stats.aiAuthFailed ? [`ai_auth_failed=${stats.aiAuthFailed}`] : []),
     `feed_failed=${stats.feedFailed}`,
     `deferred=${stats.deferred}`,
     `status=${reasons.length > 0 ? "attention" : "clean"}`,

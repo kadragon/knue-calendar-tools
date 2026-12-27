@@ -293,6 +293,7 @@ describe("parseRss", () => {
 
     it.each(["not a url", ""])("gives the same id on every parse for link %j", (link) => {
       const [first] = parseIds(item({ link }));
+      expect(console.error).toHaveBeenCalledExactlyOnceWith("Failed to parse link for id — TypeError");
       expect(parseIds(item({ link }))).toEqual([first]);
       expect(first).toMatch(/^invalid-link-[0-9a-f]{64}$/);
     });

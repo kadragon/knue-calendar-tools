@@ -1,3 +1,4 @@
+import { failure } from "./diagnostics.js";
 import type { RssItem, AiSummary, CalendarEventInput } from "../types.js";
 import { deduplicateLinks } from "./utils.js";
 
@@ -29,7 +30,7 @@ export function isWithinLastWeek(pubDate: string): boolean {
     const diffDays = (Date.parse(today) - Date.parse(normalizeDate(pubDate))) / (1000 * 60 * 60 * 24);
     return diffDays <= 7 && diffDays >= -30;
   } catch (error) {
-    console.warn("Failed to parse pubDate for filtering:", pubDate, error);
+    console.warn(failure("Failed to parse pubDate for filtering", error));
     // fail-open: include the item rather than silently dropping it on a parse error
     return true;
   }

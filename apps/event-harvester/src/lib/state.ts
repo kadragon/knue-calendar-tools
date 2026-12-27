@@ -35,7 +35,7 @@ export function getMaxProcessedId(env: StateEnv, feedId: string) {
 export async function updateMaxProcessedId(env: StateEnv, feedId: string, id: string) {
   const numericId = Number.parseInt(id, 10);
   if (!Number.isSafeInteger(numericId) || numericId < 0) {
-    console.warn(`updateMaxProcessedId called with invalid id: "${id}"`);
+    console.warn("updateMaxProcessedId called with invalid id");
     return;
   }
   await env.state.updateMaxProcessedId(feedId, numericId);

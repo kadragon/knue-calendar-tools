@@ -63,6 +63,8 @@ describe('one item through the real modules', () => {
   let insert: (id: string, event: object) => Response;
   let lookup: (id: string) => Response;
   let ocr: () => Response;
+  let denied: string | undefined;
+  let status: number;
   let extracted: Record<string, unknown>;
   let answer: (name: string, prompt: string) => unknown;
 
@@ -100,6 +102,7 @@ describe('one item through the real modules', () => {
       TELEGRAM_USER_ID: 'chat',
     };
     sent = [];
+    denied = undefined;
     image = () => new Response(new Uint8Array(PNG));
     insert = (id) => Response.json({ id });
     lookup = () => new Response(null, { status: 500 });
@@ -116,6 +119,7 @@ describe('one item through the real modules', () => {
       sent.push({ url, init });
       if (url === GATEWAY) {
         const name = requestName(init);
+        if (name === denied) return new Response('private gateway body', { status });
         return name === 'announcement_image_text' ? ocr() : completion(answer(name, init.body as string));
       }
       if (url.startsWith(EVENTS_URL)) {
@@ -260,12 +264,16 @@ describe('one item through the real modules', () => {
       const attempt = (id: string) => processNewItem(env, FEED_ID, { ...item(), id }, 'token', existing, 0.85);
       await expect(attempt('71')).rejects.toThrow('503');
 
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
       const savedId = existing[0].id;
       if (!listed) existing.length = 0;
       if (scenario === 'now recurring') existing.push({ id: `${savedId}_20260420T000000Z` });
       lookup = (id) => typeof status === 'number' ? new Response(null, { status }) : Response.json({ id, status });
       insert = (_id, event) => Response.json(event);
       expect(await attempt('71')).toHaveLength(2);
+      if (status === 503) {
+        expect(warn).toHaveBeenCalledExactlyOnceWith('Could not check saved event for deletion — Calendar lookup error 503');
+      }
       const reads = sentTo(EVENTS_URL).filter(({ init }) => init.method !== 'POST');
       expect(reads.map(({ url }) => url)).toEqual(status ? [`${EVENTS_URL}/${savedId}`] : []);
       const alerts = sentTo('https://api.telegram.org/').map(({ init }) => JSON.parse(init.body as string).text);
@@ -300,6 +308,7 @@ describe('one item through the real modules', () => {
       await processPost('71');
       extracted.endDate = endDate;
       sent = [];
+    denied = undefined;
       await processPost('70');
 
       const distinct = endDate !== '2026-04-24';
@@ -739,6 +748,47 @@ describe('one item through the real modules', () => {
     });
   };
 
+  it.each([
+    ['announcement_summary', 401], ['announcement_summary', 403],
+    ['announcement_events', 401], ['announcement_events', 403],
+    ['announcement_image_text', 401], ['announcement_image_text', 403],
+  ] as const)('retries %s after HTTP %i without committing the post', async (stage, code) => {
+    await useServiceAccount();
+    lookup = () => Response.json({ items: [] });
+    const withImage = stage === 'announcement_image_text';
+    const rss = `<rss><channel><item><title>Private announcement</title>
+      <link>https://example.test/?nttNo=70</link>
+      ${withImage ? `<filename1>poster.png</filename1><url1>${IMAGE_URL}</url1>` : ''}
+    </item></channel></rss>`;
+    image = () => sent.at(-1)?.url === feed.url ? new Response(rss) : new Response(new Uint8Array(PNG));
+    const advance = vi.spyOn(state.store, 'updateMaxProcessedId');
+    const count = vi.spyOn(state.store, 'recordItemFailure');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    denied = stage;
+    status = code;
+
+    expect(await run(env, [feed])).toMatchObject({ aiAuthFailed: 1, itemFailed: 0, created: 0 });
+    expect(console.log).toHaveBeenCalledWith(
+      'Harvest summary created=0 processed=0 rss_failed=0 item_failed=0 ai_auth_failed=1 feed_failed=0 deferred=0 status=attention reasons=ai_auth_failed',
+    );
+    const detail = withImage
+      ? `Announcement image extraction failed; retry the post cause=HTTP ${code} type=image/png bytes=8`
+      : `AI Gateway request failed (${code})`;
+    expect(console.error).toHaveBeenCalledWith(`Failed to process item 70 (feed=bbs28) — ${detail}`);
+    expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toMatch(/private|gateway-token|https:/i);
+    expect(warn).not.toHaveBeenCalled();
+    expect(count).not.toHaveBeenCalled();
+    expect(advance).not.toHaveBeenCalled();
+    expect(state.records.size).toBe(0);
+    expect(state.plans.size).toBe(0);
+    expect(sentTo(EVENTS_URL).filter(({ init }) => init.method === 'POST')).toHaveLength(0);
+
+    denied = undefined;
+    expect(await run(env, [feed])).toMatchObject({ created: 1, aiAuthFailed: 0 });
+    expect(advance).toHaveBeenCalledWith(FEED_ID, 70);
+    if (withImage) expect(sentTo(IMAGE_URL)).toHaveLength(2);
+  });
+
   it('retries a transient OCR failure but never repeats a rejected image after completion', async () => {
     await useServiceAccount();
     lookup = () => Response.json({ items: [] });
@@ -752,8 +802,7 @@ describe('one item through the real modules', () => {
 
     expect(await run(env, [feed])).toMatchObject({ itemFailed: 1, created: 0 });
     expect(console.error).toHaveBeenCalledWith(
-      expect.stringContaining('Failed to process item 70 (feed=bbs28)'),
-      new Error('Announcement image extraction failed; retry the post cause=HTTP 429 type=image/png bytes=8'),
+      'Failed to process item 70 (feed=bbs28) — Announcement image extraction failed; retry the post cause=HTTP 429 type=image/png bytes=8',
     );
     ocr = () => new Response(null, { status: 400 });
     expect(await run(env, [feed])).toMatchObject({ itemFailed: 0, created: 1 });
@@ -909,8 +958,7 @@ describe('one item through the real modules', () => {
     expect(init.signal).toBeInstanceOf(AbortSignal);
     expect(init).not.toHaveProperty('redirect');
     expect(console.error).toHaveBeenCalledWith(
-      `Failed to read RSS for feed ${FEED_ID} (${feed.url})`,
-      new Error('RSS fetch failed: 503'),
+      `Failed to read RSS for feed ${FEED_ID} — RSS fetch failed: 503`,
     );
   });
 });

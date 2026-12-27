@@ -142,6 +142,7 @@ describe('Calendar Module', () => {
     });
 
     it('should throw error on API failure', async () => {
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
       fetchMock.mockResolvedValueOnce({
         ok: false,
         status: 403,
@@ -152,6 +153,8 @@ describe('Calendar Module', () => {
         timeMin: '2023-01-01T00:00:00Z',
         timeMax: '2023-12-31T23:59:59Z',
       })).rejects.toThrow('Google Calendar list error 403');
+      expect(log).toHaveBeenCalledExactlyOnceWith('Failed to list events — HTTP 403');
+      log.mockRestore();
     });
   });
 
@@ -208,6 +211,7 @@ describe('Calendar Module', () => {
     });
 
     it('should throw error on API failure', async () => {
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
       fetchMock.mockResolvedValueOnce({
         ok: false,
         status: 500,
@@ -231,6 +235,8 @@ describe('Calendar Module', () => {
 
       await expect(createEvent(mockEnv, 'test-token', { eventId: 'new-event-id', input, meta }))
         .rejects.toThrow('Google Calendar create error 500');
+      expect(log).toHaveBeenCalledExactlyOnceWith('Failed to create calendar event — HTTP 500');
+      log.mockRestore();
     });
 
     describe('retrying an application-assigned event ID', () => {

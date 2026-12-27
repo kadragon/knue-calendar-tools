@@ -122,13 +122,13 @@ describe('telegram', () => {
         eventUrl: 'https://calendar.google.com/calendar/u/0/r/eventedit/abc123',
       };
 
-      mockFetch.mockRejectedValueOnce(new Error('Network error'));
+      mockFetch.mockRejectedValueOnce(new TypeError('private address'));
 
       const consoleErrorSpy = vi.spyOn(console, 'error');
 
       await sendNotification(payload, env);
 
-      expect(consoleErrorSpy).toHaveBeenCalled();
+      expect(consoleErrorSpy).toHaveBeenCalledExactlyOnceWith('[Telegram] Error sending notification — TypeError');
 
       consoleErrorSpy.mockRestore();
     });
