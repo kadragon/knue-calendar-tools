@@ -30,6 +30,17 @@ const JSON_FALLBACK: AiSummary = {
   links: [],
 };
 
+export class GatewayHttpError extends Error {
+  constructor(readonly status: number) {
+    super(`AI Gateway request failed (${status})`);
+  }
+}
+
+export class ImageRejectedError extends Error {
+  constructor(readonly reason: "refusal" | "content_filter") {
+    super("Image extraction rejected");
+  }
+}
 
 async function callGatewayChat(
   env: AiEnv,
@@ -60,11 +71,15 @@ async function callGatewayChat(
   });
 
   if (!response.ok) {
-    throw new Error(`AI Gateway request failed (${response.status})`);
+    throw new GatewayHttpError(response.status);
   }
 
   const data = await response.json() as GatewayCompletion | null;
   const choice = data?.choices?.[0];
+  if (params.name === "announcement_image_text") {
+    if (choice?.finish_reason === "content_filter") throw new ImageRejectedError("content_filter");
+    if (choice?.message?.refusal) throw new ImageRejectedError("refusal");
+  }
   if (!choice?.message) throw new Error("AI Gateway returned a missing completion choice");
   if (choice.message.refusal) throw new AiResponseParseError("OpenAI refused the extraction");
   if (choice.finish_reason !== "stop") {

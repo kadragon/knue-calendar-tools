@@ -24,8 +24,10 @@ the same snapshot as an idempotent retry.
 
 1. Load persisted plans and resume them, even after their posts leave the feed.
 2. Parse the RSS and skip completed items. Send relevant KNUE image attachments
-   through AI Gateway for extraction when present. A temporary image or OCR failure leaves the post retryable. Request a structured event list
-   and summarize the announcement.
+   through AI Gateway for extraction when present. Skip empty, unsupported or
+   oversized images. If the gateway rejects the image input (400, 413, 415, 422)
+   or the model refuses or filters it, extract events and summarize from the title
+   and body. Temporary download or OCR failures leave the post retryable.
 3. Check historical similarity, split long events, and save the complete write
    plan before the first Google Calendar insert. When a split event ends earlier in
    the day than it starts, its start part marks only the start time and its end part
