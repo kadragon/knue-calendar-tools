@@ -36,6 +36,18 @@ function normalizeText(text: string | undefined): string {
   return (text ?? "").replace(/\s+/g, " ").trim();
 }
 
+// Trace: AC-2 — splitLongEvent can omit a different year on a saved plan and a retry.
+// Anchor the abbreviated endpoint to the marker's day, including December/January.
+function expandSplitDate(title: string, day: string): string {
+  return title.replace(/ \((~?)(\d{2}-\d{2})(~?)\)$/, (suffix, before, date, after) => {
+    if (before === after) return suffix;
+    let year = Number(day.slice(0, 4));
+    if (before && date < day.slice(5)) year++;
+    if (after && date > day.slice(5)) year--;
+    return ` (${before}${year}-${date}${after})`;
+  });
+}
+
 function comparableDescription(description: string): string {
   const text = normalizeText(withoutLinks(description));
   return text === SUMMARY_FALLBACK ? "" : text;
@@ -150,9 +162,10 @@ export async function isDuplicate(
   candidate: CalendarEventInput,
   options: { threshold: number; meta?: ProcessedRecord },
 ): Promise<boolean> {
-  const normalizedTitle = normalizeText(candidate.title);
-  const normalizedDescription = comparableDescription(candidate.description);
   const day = candidate.startDate;
+  const normalizedTitle = normalizeText(candidate.title);
+  const expandedTitle = expandSplitDate(normalizedTitle, day);
+  const normalizedDescription = comparableDescription(candidate.description);
   const inputTimeRange = getInputTimeRange(candidate, day);
 
   for (const event of existing) {
@@ -193,10 +206,9 @@ export async function isDuplicate(
 
     // 4. Compare title and description similarity. The links are left out: they differ by a few
     // digits between posts, so they make short descriptions of different events look alike.
-    const titleScore = normalizedLevenshtein(
-      normalizedTitle,
-      normalizeText(event.summary ?? ""),
-    );
+    const listedTitle = normalizeText(event.summary);
+    const titleScore = expandedTitle === expandSplitDate(listedTitle, day)
+      ? 1 : normalizedLevenshtein(normalizedTitle, listedTitle);
     // Two empty texts score 1, so ignore descriptions with only links or a failure message.
     const descScore = normalizedDescription === "" ? 0 : normalizedLevenshtein(
       normalizedDescription,

@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { splitLongEvent } from "../../src/lib/transforms.js";
 import {
   isDuplicate,
   normalizedLevenshtein,
@@ -209,6 +210,39 @@ describe("timeRangesOverlap", () => {
       end: new Date("2025-10-22T10:00:00+09:00"),
     };
     expect(timeRangesOverlap(range1, range2)).toBe(false);
+  });
+});
+
+describe("isDuplicate - split events", () => {
+  it("recognizes distant markers across Korean New Year in either retry order", async () => {
+    const input = { title: "연수", description: "", startDate: "2027-02-10", endDate: "2027-02-14" };
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-12-31T14:59:00Z"));
+      const before = splitLongEvent(input);
+      vi.setSystemTime(new Date("2026-12-31T15:15:00Z"));
+      const after = splitLongEvent(input);
+      for (const [saved, incoming] of [[before, after], [after, before]]) {
+        const listed = saved.map((part, i) => ({
+          id: String(i), summary: part.title, start: { date: part.startDate },
+          end: { date: i === 0 ? "2027-02-11" : "2027-02-15" },
+        }));
+        expect(await Promise.all(incoming.map(part => isDuplicate(listed, part, { threshold: 0.85 }))))
+          .toEqual([true, true]);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ["2026-12-30", "연수 (~01-04)", "연수 (~2027-01-04)", true],
+    ["2027-01-04", "연수 (12-30~)", "연수 (2026-12-30~)", true],
+    ["2026-12-30", "연수 (~01-04)", "연수 (~2028-01-04)", false],
+  ] as const)("anchors %s to its opposite endpoint %s vs %s", async (day, title, summary, expected) => {
+    const listed = [{ id: "1", summary, start: { date: day }, description: "" }];
+    const candidate = { title, description: "", startDate: day, endDate: day };
+    expect(await isDuplicate(listed, candidate, { threshold: 0.85 })).toBe(expected);
   });
 });
 
