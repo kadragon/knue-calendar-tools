@@ -82,6 +82,8 @@ export async function getEventsFromSite(currentYear: number): Promise<Event[]> {
 				findAll(table, "tbody").flatMap((body) => findAll(body, "tr")),
 			);
 
+			const before = events.length;
+			let hasDatedRows = false;
 			rows.forEach((row) => {
 				const cells = findAll(row, "td");
 
@@ -106,6 +108,7 @@ export async function getEventsFromSite(currentYear: number): Promise<Event[]> {
 					return; // continue to next row
 				}
 
+				hasDatedRows = true;
 				const fullTitle = title;
 				if (title.length > 45) {
 					title = `${title.substring(0, 42)}...`;
@@ -153,6 +156,15 @@ export async function getEventsFromSite(currentYear: number): Promise<Event[]> {
 					...(title !== fullTitle && { fullTitle }),
 				});
 			});
+
+			// An unpublished year has no rows. Reject a populated year if every start date failed.
+			if (
+				hasClass(table, PARSER_CONFIG.yearTableClass) &&
+				hasDatedRows &&
+				events.length === before
+			) {
+				throw new Error("No valid start dates in the year table");
+			}
 		});
 
 		log("info", `Successfully parsed ${events.length} events`);
