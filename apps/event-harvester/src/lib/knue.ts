@@ -34,55 +34,73 @@ function detectImageType(bytes: Buffer): AnnouncementImage["mimeType"] | undefin
   return undefined;
 }
 
+// Trace: AC-4 — error messages and arbitrary names can contain model output.
+export function imageErrorClass(error: unknown): string {
+  if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) return error.name;
+  if (error instanceof SyntaxError) return "SyntaxError";
+  if (error instanceof TypeError) return "TypeError";
+  return "Error";
+}
+
 /**
  * Fetch the image attached to an announcement. Null when there is none to read: no image file,
  * another host, a missing or oversized file, or an unknown format. Throws when a retry may
  * succeed.
  */
 export async function fetchAttachmentImage(
-  attachment: RssItem["attachment"],
-): Promise<AnnouncementImage | null> {
+  { attachment, id }: RssItem,
+): Promise<(AnnouncementImage & { byteLength: number }) | null> {
   if (!attachment?.url || !isImageFile(attachment.filename)) return null;
   if (!URL.canParse(attachment.url)) return null;
   const source = new URL(attachment.url);
   if (source.protocol !== "https:" || !IMAGE_HOSTS.includes(source.hostname)) return null;
 
+  function skip(cause: string, bytes: number | "unknown", type = "unknown"): null {
+    console.warn(`Skipping announcement image for item ${id} cause=${cause} type=${type} bytes=${bytes}`);
+    return null;
+  }
+
+  function downloadFailed(error: unknown): never {
+    throw new Error(`Announcement image download failed cause=${imageErrorClass(error)} type=unknown bytes=unknown`);
+  }
+
   const response = await fetch(source, {
     headers: { "User-Agent": USER_AGENT },
     redirect: "manual",
     signal: AbortSignal.timeout(TIMEOUT_MS),
-  });
+  }).catch(downloadFailed);
   if (!response.ok) {
-    await response.body?.cancel();
+    await response.body?.cancel().catch(downloadFailed);
     // Trace: AC-1, AC-2 — retry timeouts and temporary failures before recording the post.
     if (response.status === 408 || response.status === 429 || response.status >= 500) {
-      throw new Error(`Announcement image temporarily unavailable (${response.status})`);
+      throw new Error(`Announcement image temporarily unavailable (${response.status}) type=unknown bytes=unknown`);
     }
-    return null;
+    return skip(`HTTP ${response.status}`, "unknown");
   }
   const contentLength = Number(response.headers.get("content-length") ?? 0);
   if (contentLength > MAX_IMAGE_BYTES || !response.body) {
-    await response.body?.cancel();
-    return null;
+    await response.body?.cancel().catch(downloadFailed);
+    return contentLength > MAX_IMAGE_BYTES ? skip("OversizedImage", contentLength) : skip("EmptyImage", 0);
   }
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let length = 0;
   try {
     for (;;) {
-      const { done, value } = await reader.read();
+      const { done, value } = await reader.read().catch(downloadFailed);
       if (done) break;
       length += value.length;
-      if (length > MAX_IMAGE_BYTES) {
-        await reader.cancel();
-        return null;
-      }
       chunks.push(value);
+      if (length > MAX_IMAGE_BYTES) {
+        await reader.cancel().catch(downloadFailed);
+        return skip("OversizedImage", length, detectImageType(Buffer.concat(chunks, 12)));
+      }
     }
   } finally {
     reader.releaseLock();
   }
   const bytes = Buffer.concat(chunks, length);
   const mimeType = detectImageType(bytes);
-  return mimeType ? { base64: bytes.toString("base64"), mimeType } : null;
+  if (!mimeType) return skip(length ? "UnsupportedImage" : "EmptyImage", length);
+  return { base64: bytes.toString("base64"), mimeType, byteLength: length };
 }

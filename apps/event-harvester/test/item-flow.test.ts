@@ -590,6 +590,10 @@ describe('one item through the real modules', () => {
   describe('announcement image', () => {
     const poster = { filename: 'poster.png', url: IMAGE_URL };
 
+    beforeEach(() => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+    });
+
     it.each([
       ['image/png', PNG],
       ['image/jpeg', [0xff, 0xd8, 0xff, 0xe0]],
@@ -625,6 +629,7 @@ describe('one item through the real modules', () => {
       })],
       ['streams more than the limit', () => streamed(paddedPng(MAX_IMAGE_BYTES + 1))],
       ['has no body', () => new Response(null)],
+      ['is empty', () => new Response(new Uint8Array())],
       ['has an unknown format', () => new Response('<svg/>')],
     ])('continues without the image when it %s', async (_name, response) => {
       image = response;
@@ -633,6 +638,9 @@ describe('one item through the real modules', () => {
 
       expect(sentTo(IMAGE_URL)).toHaveLength(1);
       expect(gatewayCall('announcement_image_text')).toBeUndefined();
+      expect(console.warn).toHaveBeenCalledWith(expect.stringMatching(
+        /item 70 .*cause=(HTTP 404|HTTP 302|OversizedImage|EmptyImage|UnsupportedImage) type=\S+ bytes=(\d+|unknown)/,
+      ));
       expect(state.records.has('70')).toBe(true);
     });
 
@@ -657,6 +665,15 @@ describe('one item through the real modules', () => {
       expect(sentTo(IMAGE_URL)).toHaveLength(1);
     });
 
+    it('redacts download errors before they reach the per-item log', async () => {
+      image = () => { throw new TypeError('private download URL'); };
+
+      await expect(process(item(poster))).rejects.toEqual(new Error(
+        'Announcement image download failed cause=TypeError type=unknown bytes=unknown',
+      ));
+      expect(state.records.size).toBe(0);
+    });
+
     it.each([408, 429, 503])('leaves the post retryable on status %i', async (status) => {
       image = () => new Response(null, { status });
 
@@ -666,11 +683,45 @@ describe('one item through the real modules', () => {
       expect(state.records.size).toBe(0);
     });
 
-    it('leaves the post retryable when the text cannot be extracted', async () => {
-      ocr = () => new Response(null, { status: 503 });
+    it.each<[string, () => Response]>([
+      ...[400, 413, 415, 422].map((status): [string, () => Response] =>
+        [`HTTP ${status}`, () => new Response('private rejection detail', { status })]),
+      ['refusal', () => Response.json({ choices: [{ message: { refusal: 'private refusal' } }] })],
+      ['content_filter', () => Response.json({ choices: [{ message: {}, finish_reason: 'content_filter' }] })],
+    ])('completes from title and body after rejected OCR (%s)', async (cause, response) => {
+      ocr = response;
 
-      await expect(process(item(poster)))
-        .rejects.toThrow('Announcement image extraction failed; retry the post');
+      await process({ ...item(poster), descriptionHtml: '<p>Workshop details</p>' });
+
+      for (const name of ['announcement_summary', 'announcement_events']) {
+        const body = gatewayCall(name)!.init.body as string;
+        expect(body).toContain('제목: 행사');
+        expect(body).toContain('Workshop details');
+        expect(body).not.toContain('private');
+      }
+      expect(sentTo(EVENTS_URL).filter(({ init }) => init.method === 'POST')).toHaveLength(1);
+      expect(state.records.has('70')).toBe(true);
+      expect(vi.mocked(console.warn).mock.calls).toEqual([
+        [`Skipping announcement image for item 70 cause=${cause} type=image/png bytes=8`],
+      ]);
+    });
+
+    it.each<[string, () => Response]>([
+      ['HTTP 408', () => new Response(null, { status: 408 })],
+      ['HTTP 429', () => new Response(null, { status: 429 })],
+      ['HTTP 503', () => new Response(null, { status: 503 })],
+      ['TimeoutError', () => { throw new DOMException('gateway-token private prompt', 'TimeoutError'); }],
+      ['SyntaxError', () => Response.json({ choices: [
+        { finish_reason: 'stop', message: { content: 'private image text' } },
+      ] })],
+    ])('leaves the post retryable after OCR failure (%s)', async (cause, response) => {
+      ocr = response;
+
+      await expect(process(item(poster))).rejects.toEqual(new Error(
+        `Announcement image extraction failed; retry the post cause=${cause} type=image/png bytes=8`,
+      ));
+      expect(sentTo(GATEWAY)).toHaveLength(1);
+      expect(sentTo(EVENTS_URL)).toHaveLength(0);
       expect(state.records.size).toBe(0);
     });
   });
@@ -687,6 +738,28 @@ describe('one item through the real modules', () => {
       private_key: `-----BEGIN PRIVATE KEY-----\n${der}\n-----END PRIVATE KEY-----`,
     });
   };
+
+  it('retries a transient OCR failure but never repeats a rejected image after completion', async () => {
+    await useServiceAccount();
+    lookup = () => Response.json({ items: [] });
+    const rss = `<rss><channel><item><title>Workshop</title><description>Details</description>
+      <link>https://example.test/?nttNo=70</link>
+      <filename1>poster.png</filename1><url1>${IMAGE_URL}</url1>
+    </item></channel></rss>`;
+    image = () => sent.at(-1)?.url === feed.url ? new Response(rss) : new Response(new Uint8Array(PNG));
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    ocr = () => new Response(null, { status: 429 });
+
+    expect(await run(env, [feed])).toMatchObject({ itemFailed: 1, created: 0 });
+    expect(console.error).toHaveBeenCalledWith(
+      expect.stringContaining('Failed to process item 70 (feed=bbs28)'),
+      new Error('Announcement image extraction failed; retry the post cause=HTTP 429 type=image/png bytes=8'),
+    );
+    ocr = () => new Response(null, { status: 400 });
+    expect(await run(env, [feed])).toMatchObject({ itemFailed: 0, created: 1 });
+    expect(await run(env, [feed])).toMatchObject({ itemFailed: 0, created: 0 });
+    expect(sentTo(GATEWAY).filter(({ init }) => requestName(init) === 'announcement_image_text')).toHaveLength(2);
+  });
 
   describe('a second post on the day of a listed event', () => {
     const postUrl = (id: string) =>

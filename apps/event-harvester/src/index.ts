@@ -1,4 +1,7 @@
-import { AiResponseParseError, extractTextFromImage, generateEventInfos, generateSummary, type AiEnv } from "./lib/ai.js";
+import {
+  AiResponseParseError, GatewayHttpError, ImageRejectedError,
+  extractTextFromImage, generateEventInfos, generateSummary, type AiEnv,
+} from "./lib/ai.js";
 import {
   obtainAccessToken,
   listEvents,
@@ -10,7 +13,7 @@ import {
 } from "./lib/calendar.js";
 import { isDuplicate, computeHash } from "./lib/dedupe.js";
 import { sendNotification } from "./lib/telegram.js";
-import { fetchAttachmentImage, fetchRssFeed } from "./lib/knue.js";
+import { fetchAttachmentImage, fetchRssFeed, imageErrorClass } from "./lib/knue.js";
 import { parseRss } from "./lib/rss.js";
 import { addStats, EMPTY_STATS, formatHarvestSummary, type HarvestStats } from "./lib/summary.js";
 import {
@@ -93,12 +96,21 @@ async function enrichItem(
   item: RssItem,
 ): Promise<{ eventInputs: CalendarEventInput[] }> {
   let previewText: string | undefined;
-  const image = await fetchAttachmentImage(item.attachment);
+  const image = await fetchAttachmentImage(item);
   if (image) {
     try {
       previewText = await extractTextFromImage(env, image);
-    } catch {
-      throw new Error("Announcement image extraction failed; retry the post");
+    } catch (error) {
+      const cause = error instanceof GatewayHttpError ? `HTTP ${error.status}`
+        : error instanceof ImageRejectedError ? error.reason : imageErrorClass(error);
+      const details = `cause=${cause} type=${image.mimeType} bytes=${image.byteLength}`;
+      // Trace: AC-1, AC-3 — only input rejections justify losing the image permanently.
+      if (error instanceof ImageRejectedError ||
+          (error instanceof GatewayHttpError && [400, 413, 415, 422].includes(error.status))) {
+        console.warn(`Skipping announcement image for item ${item.id} ${details}`);
+      } else {
+        throw new Error(`Announcement image extraction failed; retry the post ${details}`);
+      }
     }
     if (previewText) {
       console.log(`OCR extracted ${previewText.length} chars from image for item ${item.id}`);
