@@ -79,14 +79,15 @@ describe("GET /status.json", () => {
 		});
 	});
 
-	it("reports stale once the cache reaches the KV TTL", async () => {
-		const updatedAt = secondsAgo(CACHE_CONFIG.kvTtl);
+	it("reports stale at exactly 24 hours", async () => {
+		const oneDaySeconds = 86_400;
+		const updatedAt = secondsAgo(oneDaySeconds);
 		await kvStore.put("latest", ICS, { metadata: { updatedAt } });
 
 		const { body } = await fetchStatus();
 
 		expect(body.status).toBe("stale");
-		expect(body.ageSeconds).toBe(CACHE_CONFIG.kvTtl);
+		expect(body.ageSeconds).toBe(oneDaySeconds);
 		expect(body.updatedAt).toBe(updatedAt);
 	});
 
