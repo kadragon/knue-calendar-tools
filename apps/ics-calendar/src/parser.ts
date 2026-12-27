@@ -135,14 +135,14 @@ export async function getEventsFromSite(currentYear: number): Promise<Event[]> {
 				let endIso = parseDate(endText, currentYear);
 				if (!endIso) endIso = startIso;
 
-				// A range from January or February into March or later crosses academic years,
-				// so parseDate puts its end a year too early or its start a year too late
-				if (endIso.slice(0, 4) < startIso.slice(0, 4)) {
-					if (hasClass(table, PARSER_CONFIG.monthTableClass)) {
+				// The month view is always March. A range reaching it from an earlier
+				// academic year can start in January/February or the previous calendar year.
+				if (hasClass(table, PARSER_CONFIG.monthTableClass)) {
+					if (startIso.slice(0, 7) > endIso.slice(0, 7)) {
 						startIso = parseDate(startText, currentYear - 1) ?? startIso;
-					} else {
-						endIso = parseDate(endText, currentYear + 1) ?? endIso;
 					}
+				} else if (endIso.slice(0, 4) < startIso.slice(0, 4)) {
+					endIso = parseDate(endText, currentYear + 1) ?? endIso;
 				}
 
 				const startDate = toCalendarDate(startIso);

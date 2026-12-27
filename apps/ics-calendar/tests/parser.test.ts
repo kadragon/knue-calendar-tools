@@ -144,6 +144,7 @@ describe("Parser", () => {
 
 	it.each([
 		// The year table lists March to the next February; the month table is that of March.
+		[2025, "more_month", "12 . 23 - 03 . 02", "2024-12-23", "2025-03-02"],
 		[2024, "more_month", "02 . 29 - 03 . 01", "2024-02-29", "2024-03-01"],
 		[2024, "more_year", "04 . 09 - 04 . 07", "2024-04-09", "2024-04-09"],
 		[2024, "more_year", "04 . 09 - 04 . 01", "2024-04-09", "2024-04-09"],
