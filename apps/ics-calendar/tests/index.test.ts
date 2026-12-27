@@ -242,6 +242,25 @@ describe("Main Worker Handler", () => {
 			expect(ics).toContain("개강일"); // New events, not old ones
 		});
 
+		it.each([undefined, "invalid", "2099-01-01T00:00:00Z"])(
+			"omits untrusted Last-Modified on fallback (updatedAt: %s)",
+			async (updatedAt) => {
+				await kvStore.put("latest", "old", { metadata: { updatedAt } });
+				const { getEventsFromSite } = await import("../src/parser.js");
+				vi.mocked(getEventsFromSite).mockRejectedValueOnce(
+					new Error("offline"),
+				);
+
+				const response = await worker.fetch(createMockRequest(), env, ctx);
+
+				expect(await response.text()).toBe("old");
+				expect(response.headers.get("last-modified")).toBeNull();
+				expect(response.headers.get("cache-control")).toBe(
+					"public, max-age=60",
+				);
+			},
+		);
+
 		it("should use stale cache as fallback when generation fails", async () => {
 			const staleIcs = "BEGIN:VCALENDAR\nstale\nEND:VCALENDAR";
 			const oldDate = new Date(Date.now() - 25 * 60 * 60 * 1000);
