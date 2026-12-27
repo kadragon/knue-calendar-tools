@@ -21,6 +21,15 @@ const createUid = async (
 		].join("|"),
 	);
 
+// The parser stores dates at UTC midnight. With a calendar timezone set,
+// ical-generator serializes native Dates using the host's local fields.
+const calendarDate = (date: Date, offset = 0): Date =>
+	new Date(
+		date.getUTCFullYear(),
+		date.getUTCMonth(),
+		date.getUTCDate() + offset,
+	);
+
 /**
  * Creates an iCal calendar with event processing logic
  */
@@ -36,47 +45,38 @@ export async function createCalendarWithEvents(
 
 		if (durationDays > 3) {
 			// Format dates for split event summaries
-			const startDateFormat = `${event.start.getMonth() + 1}. ${event.start.getDate().toString()}`;
-			const endDateFormat = `${event.end.getMonth() + 1}. ${event.end.getDate().toString()}`;
+			const startDateFormat = `${event.start.getUTCMonth() + 1}. ${event.start.getUTCDate()}`;
+			const endDateFormat = `${event.end.getUTCMonth() + 1}. ${event.end.getUTCDate()}`;
 
 			// Create start event
-			const startEventEnd = new Date(event.start);
-			startEventEnd.setDate(startEventEnd.getDate() + 1);
-
 			calendar.createEvent({
 				id: await createUid(event, "start"),
 				stamp: EVENT_STAMP,
 				description: event.fullTitle,
-				start: event.start,
-				end: startEventEnd,
+				start: calendarDate(event.start),
+				end: calendarDate(event.start, 1),
 				summary: `${event.title} 시작 (~${endDateFormat}.)`,
 				allDay: true,
 			});
 
 			// Create end event
-			const endEventEnd = new Date(event.end);
-			endEventEnd.setDate(endEventEnd.getDate() + 1);
-
 			calendar.createEvent({
 				id: await createUid(event, "end"),
 				stamp: EVENT_STAMP,
 				description: event.fullTitle,
-				start: event.end,
-				end: endEventEnd,
+				start: calendarDate(event.end),
+				end: calendarDate(event.end, 1),
 				summary: `${event.title} 종료 (${startDateFormat}.~)`,
 				allDay: true,
 			});
 		} else {
 			// For all-day events, end date should be the day after
-			const eventEnd = new Date(event.end);
-			eventEnd.setDate(eventEnd.getDate() + 1);
-
 			calendar.createEvent({
 				id: await createUid(event, "whole"),
 				stamp: EVENT_STAMP,
 				description: event.fullTitle,
-				start: event.start,
-				end: eventEnd,
+				start: calendarDate(event.start),
+				end: calendarDate(event.end, 1),
 				summary: event.title,
 				allDay: true,
 			});
