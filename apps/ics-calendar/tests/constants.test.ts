@@ -33,7 +33,7 @@ describe("Constants", () => {
 			);
 			expect(CALENDAR_CONFIG.timezone).toBe("Asia/Seoul");
 			expect(CALENDAR_CONFIG.url).toBe(
-				"https://github.com/kadragon/knue-ics-calendar",
+				"https://github.com/kadragon/knue-calendar-tools",
 			);
 		});
 

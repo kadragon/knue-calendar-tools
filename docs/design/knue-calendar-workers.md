@@ -88,7 +88,7 @@ and keep harvest state in Durable Object key-value storage.
 ## Further Notes
 
 - The harvester previously ran on Cloudflare and used OpenAI.
-  [Migration away from Cloudflare and OpenAI](https://github.com/kadragon/knue-event-harvester/pull/62)
+  [Migration away from Cloudflare and OpenAI](https://github.com/kadragon/knue-calendar-tools/commit/fce1f5b0f21ad2a79d3c3d3aeee704099f00bf70)
 - See the [harvester runbook](../../apps/event-harvester/docs/runbook.md) for
   state initialization and schedule checks.
 - References for the new interfaces.
