@@ -13,9 +13,11 @@ local CLI runs `cf deploy --no-provision` for the harvester production Worker on
 The pipeline skips previews, staging and migrations. Obtain explicit approval before
 manually importing state or running a migration.
 
-For manual recovery, run `npm run deploy -- --no-provision` from a verified
-revision. For rollback, [stop the schedule](#stopping-a-schedule) first and
-follow the [cutover and rollback steps](#state-initialization-and-production-cutover).
+Before manual recovery or rollback, pause automatic deployments for the
+harvester, wait for pending builds to finish and [stop the schedule](#stopping-a-schedule).
+Use a known-good revision and follow the [cutover and rollback steps](#state-initialization-and-production-cutover).
+Resume automatic deployments only after reconciling state and Calendar events
+and merging the fix or revert into `main` with the intended schedule.
 
 ## Settings
 

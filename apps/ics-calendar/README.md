@@ -48,10 +48,12 @@ local CLI runs `cf deploy --no-provision` for the ICS production Worker only.
 The pipeline skips previews, staging and migrations. Obtain explicit approval before
 manually migrating KV data.
 
-For manual recovery or rollback, check out a known-good revision, verify the
+Before manual recovery or rollback, pause automatic deployments for the ICS
+Worker and wait for pending builds to finish. Check out a known-good revision, verify the
 KV binding and repeat the checks above from `apps/ics-calendar`. Run
 `npm run deploy -- --no-provision` and check `/status.json`. Rolling back
-the Worker does not restore previous KV contents.
+the Worker does not restore previous KV contents. Resume automatic deployments
+only after verifying the cache and merging the fix or revert into `main`.
 
 ### Local Development
 
