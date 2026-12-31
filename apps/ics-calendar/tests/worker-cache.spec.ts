@@ -149,8 +149,8 @@ describe("Worker Cache Integration", () => {
 		expect(responseText).toContain("BEGIN:VCALENDAR");
 		expect(responseText).toContain("개강일");
 		// Should have Last-Modified and etag headers
-		expect(response.headers.get("last-modified")).toBeDefined();
-		expect(response.headers.get("etag")).toBeDefined();
+		expect(response.headers.get("last-modified")).not.toBeNull();
+		expect(response.headers.get("etag")).not.toBeNull();
 	});
 
 	describe.each(["KV", "edge cache"])("If-None-Match against %s", (source) => {
