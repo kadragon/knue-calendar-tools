@@ -268,6 +268,7 @@ async function executeItemPlan(
   existingEvents: GoogleCalendarEvent[],
   deadline: number,
   window: CalendarWindow,
+  stats: HarvestStats,
   retryThreshold?: number,
 ): Promise<GoogleCalendarEvent[]> {
   const createdEvents = plan.confirmedEvents ??= [];
@@ -330,17 +331,22 @@ async function executeItemPlan(
     if (index < previouslyConfirmed && !existingEvents.some((known) => known.id === event.id)) {
       if (eventTime(event.start) < window.end && eventTime(event.end) > window.start) {
         const remaining = deadline - Date.now();
-        if (remaining <= 0 || await isEventDeleted(env, accessToken, event.id, remaining)) continue;
+        if (remaining > 0 && await isEventDeleted(env, accessToken, event.id, remaining)) continue;
       } else {
         remember(event);
       }
     }
-    if (Date.now() >= deadline) continue;
-    await sendNotification({
+    // Trace: AC-1 — Keep delivery outcomes separate from the completed Calendar plan.
+    const outcome = await sendNotification({
       eventTitle: confirmedInputs[index].input.title,
       rssUrl: plan.rssUrl,
       eventUrl: eventUrl(env, event),
-    }, env);
+    }, env, deadline - Date.now());
+    if (outcome === "failed" || outcome === "unknown") {
+      if (outcome === "failed") stats.notifyFailed += 1;
+      else stats.notifyUnknown += 1;
+      console.error(`[Telegram] item=${logItemId(itemId)} event=${index + 1} outcome=${outcome}`);
+    }
   }
   return createdEvents;
 }
@@ -354,11 +360,12 @@ export async function processNewItem(
   similarityThreshold: number,
   deadline = Date.now() + MAX_HARVEST_MS,
   window = calendarWindow(env, new Date()),
+  stats: HarvestStats = { ...EMPTY_STATS },
 ): Promise<GoogleCalendarEvent[]> {
   const saved = await getPendingPlan<PendingPlan>(env, feedId, item.id);
   const plan = saved ?? await prepareItemPlan(env, feedId, item, existingEvents, similarityThreshold);
   return executeItemPlan(
-    env, feedId, item.id, plan, accessToken, existingEvents, deadline, window, saved ? similarityThreshold : undefined,
+    env, feedId, item.id, plan, accessToken, existingEvents, deadline, window, stats, saved ? similarityThreshold : undefined,
   );
 }
 
@@ -446,7 +453,7 @@ async function runFeed(
     }
     try {
       const result = await executeItemPlan(
-        env, feed.id, nttNo, plan, accessToken, existing, budget.deadline, window, similarityThreshold,
+        env, feed.id, nttNo, plan, accessToken, existing, budget.deadline, window, stats, similarityThreshold,
       );
       stats.processed += 1;
       stats.created += result.length;
@@ -529,7 +536,7 @@ async function runFeed(
       }
 
       const results = await processNewItem(
-        env, feed.id, item, accessToken, existing, similarityThreshold, budget.deadline, window,
+        env, feed.id, item, accessToken, existing, similarityThreshold, budget.deadline, window, stats,
       );
       stats.processed += 1;
       stats.created += results.length;

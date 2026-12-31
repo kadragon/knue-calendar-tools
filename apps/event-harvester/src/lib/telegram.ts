@@ -1,7 +1,9 @@
 // GENERATED FROM SPEC-TELEGRAM-NOTIFICATION-001
 
-import { failure } from './diagnostics.js';
+import { errorClass } from './diagnostics.js';
 import { TelegramNotificationPayload } from '../types.js';
+
+const TELEGRAM_TIMEOUT_MS = 10_000;
 
 interface Env {
   TELEGRAM_BOT_TOKEN?: string;
@@ -19,20 +21,26 @@ interface Env {
  */
 export async function sendNotification(
   payload: TelegramNotificationPayload,
-  env: Env
-): Promise<void> {
+  env: Env,
+  remainingMs = TELEGRAM_TIMEOUT_MS,
+): Promise<'sent' | 'skipped' | 'failed' | 'unknown'> {
   // AC-2: Validate environment variables
   const botToken = env.TELEGRAM_BOT_TOKEN;
   const userId = env.TELEGRAM_USER_ID;
 
   if (!botToken) {
     console.warn('[Telegram] TELEGRAM_BOT_TOKEN is not configured');
-    return;
+    return 'skipped';
   }
 
   if (!userId) {
     console.warn('[Telegram] TELEGRAM_USER_ID is not configured');
-    return;
+    return 'skipped';
+  }
+
+  if (remainingMs <= 0) {
+    console.error('[Telegram] Harvest deadline reached before sending');
+    return 'failed';
   }
 
   try {
@@ -47,7 +55,7 @@ export async function sendNotification(
     const response = await fetch(apiUrl, {
       method: 'POST',
       redirect: 'manual',
-      signal: AbortSignal.timeout(10_000),
+      signal: AbortSignal.timeout(Math.min(remainingMs, TELEGRAM_TIMEOUT_MS)),
       headers: {
         'Content-Type': 'application/json',
       },
@@ -59,20 +67,24 @@ export async function sendNotification(
       }),
     });
 
-    // AC-3: Handle API errors silently
+    // Trace: AC-1 — A timed-out request may already have delivered the message.
     if (!response.ok) {
       await response.body?.cancel();
-      console.error(
-        `[Telegram] Failed to send message: ${response.status}`
-      );
-      return;
+      const status = response.status;
+      console.error(`[Telegram] Failed to send message: ${status}`);
+      return status >= 400 && status < 500 && status !== 408 ? 'failed' : 'unknown';
     }
 
+    const result = await response.json() as { ok?: unknown } | null;
+    if (result?.ok !== true) {
+      console.error('[Telegram] No delivery confirmation');
+      return result?.ok === false ? 'failed' : 'unknown';
+    }
     console.log('[Telegram] Notification sent successfully');
+    return 'sent';
   } catch (error) {
-    // AC-3: Log network errors and continue
-    console.error(failure('[Telegram] Error sending notification', error));
-    return;
+    console.error(`[Telegram] Error sending notification — ${errorClass(error)}`);
+    return 'unknown';
   }
 }
 

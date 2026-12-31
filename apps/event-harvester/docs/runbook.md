@@ -61,8 +61,24 @@ Each completed run logs one line made only of counts and fixed reason codes:
 `Harvest summary created=0 processed=0 rss_failed=0 item_failed=0 feed_failed=0 deferred=0 status=clean reasons=none`
 
 - `created=0` with `status=clean` means no failure or deferral was observed. It does not prove every source notice reached the harvester.
-- `status=attention` lists the reason codes: `rss_failed` (feed fetch or parse), `item_failed` (a notice or saved plan failed this run), `feed_failed` (any other feed-level error), `deferred` (left for the next run by the attempt or time budget).
+- `status=attention` lists the observed reasons. In addition to the Telegram and AI Gateway codes below, look for `rss_failed` (feed fetch or parse), `item_failed` (a notice or saved plan failed this run), `feed_failed` (any other feed-level error), `deferred` (left for the next run by the attempt or time budget).
 - Counts stay visible when some events were created. When AI Gateway returns 401 or 403, the summary includes an extra `ai_auth_failed` count and reason. Each affected post counts once, separately from `item_failed`.
+
+### Telegram alerts after Calendar completion
+
+For a configured destination, either count below sets `status=attention`.
+Counts are per alert. Missing optional Telegram settings only produce a warning.
+
+- `notify_failed` counts explicit rejections (including `ok: false`), HTTP 4xx
+  except 408, and alerts the run had no time to send.
+- `notify_unknown` means delivery could not be confirmed, for example after
+  a timeout, HTTP 5xx or an unreadable response. The message may have arrived.
+
+Look for `[Telegram] item=… event=… outcome=…` in the same run. The event number
+starts at one among confirmed events for that post. Check Calendar and the
+destination chat before considering manual follow-up. The Worker never retries
+these alerts. Leave the processed record and watermark intact. A later clean
+run does not establish delivery of an earlier alert.
 
 ### AI Gateway authentication failure
 

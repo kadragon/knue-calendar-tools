@@ -32,7 +32,7 @@ describe('telegram', () => {
         json: async () => ({ ok: true }),
       });
 
-      await sendNotification(payload, env);
+      expect(await sendNotification(payload, env)).toBe('sent');
 
       expect(mockFetch).toHaveBeenCalledOnce();
       const call = mockFetch.mock.calls[0];
@@ -60,7 +60,7 @@ describe('telegram', () => {
 
       const consoleSpy = vi.spyOn(console, 'warn');
 
-      await sendNotification(payload, env);
+      expect(await sendNotification(payload, env)).toBe('skipped');
 
       expect(consoleSpy).toHaveBeenCalledWith(
         expect.stringContaining('TELEGRAM_BOT_TOKEN')
@@ -81,7 +81,7 @@ describe('telegram', () => {
 
       const consoleSpy = vi.spyOn(console, 'warn');
 
-      await sendNotification(payload, env);
+      expect(await sendNotification(payload, env)).toBe('skipped');
 
       expect(consoleSpy).toHaveBeenCalledWith(
         expect.stringContaining('TELEGRAM_USER_ID')
@@ -89,6 +89,26 @@ describe('telegram', () => {
       expect(mockFetch).not.toHaveBeenCalled();
 
       consoleSpy.mockRestore();
+    });
+
+    it.each([
+      ['rate limited', new Response('private', { status: 429 }), 'failed'],
+      ['request timeout', new Response('private', { status: 408 }), 'unknown'],
+      ['server error', new Response('private', { status: 503 }), 'unknown'],
+      ['malformed body', new Response('private'), 'unknown'],
+      ['missing acknowledgement', Response.json({ ok: 'true' }), 'unknown'],
+    ] as const)('does not retry or report success for %s', async (_, response, outcome) => {
+      mockFetch.mockResolvedValueOnce(response);
+      const log = vi.spyOn(console, 'log');
+      const error = vi.spyOn(console, 'error');
+      const payload = { eventTitle: 'private', rssUrl: 'https://example.test', eventUrl: 'https://example.test/event' };
+
+      expect(await sendNotification(payload, env)).toBe(outcome);
+      expect(mockFetch).toHaveBeenCalledOnce();
+      expect(log).not.toHaveBeenCalled();
+      expect(JSON.stringify(error.mock.calls)).not.toContain('private');
+      log.mockRestore();
+      error.mockRestore();
     });
 
     // AC-3: API failure handling

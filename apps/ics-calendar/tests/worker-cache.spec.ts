@@ -81,6 +81,10 @@ describe("Worker Cache Integration", () => {
 			new Date(updatedAt).toUTCString(),
 		);
 
+		expect(response.headers.get("content-disposition")).toBe(
+			'attachment; filename="events.ics"',
+		);
+
 		const warmed = await caches.default.match(new Request(CACHE_KEY));
 		expect(warmed).toBeDefined();
 	});
