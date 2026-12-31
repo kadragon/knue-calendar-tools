@@ -230,7 +230,7 @@ describe('Integration Tests', () => {
       const stats = await run(mockEnv, [NOTICE_FEED]);
 
       expect(stats).toEqual({
-        processed: 0, created: 0, rssFailed: 0, itemFailed: 0, aiAuthFailed: 0, feedFailed: 0, deferred: 0,
+        processed: 0, created: 0, rssFailed: 0, itemFailed: 0, aiAuthFailed: 0, notifyFailed: 0, notifyUnknown: 0, feedFailed: 0, deferred: 0,
       });
     });
 
@@ -655,7 +655,7 @@ describe('Integration Tests', () => {
           expect(console.error).toHaveBeenCalledWith('Failed to record the failure of item 102 (feed=bbs28) — Error');
         }
         expect(stats).toEqual({
-          processed: 2, created: 0, rssFailed: 0, itemFailed: 1, aiAuthFailed: 0, feedFailed: 0, deferred: 0,
+          processed: 2, created: 0, rssFailed: 0, itemFailed: 1, aiAuthFailed: 0, notifyFailed: 0, notifyUnknown: 0, feedFailed: 0, deferred: 0,
         });
         expect(updateMaxProcessedId).toHaveBeenCalledExactlyOnceWith(mockEnv, NOTICE_FEED.id, '101');
       });
@@ -1179,7 +1179,7 @@ describe('Integration Tests', () => {
       expect(createEvent).not.toHaveBeenCalled();
       expect(completeItem).not.toHaveBeenCalled();
       expect(stats).toEqual({
-        processed: 1, created: 0, rssFailed: 0, itemFailed: 0, aiAuthFailed: 0, feedFailed: 0, deferred: 0,
+        processed: 1, created: 0, rssFailed: 0, itemFailed: 0, aiAuthFailed: 0, notifyFailed: 0, notifyUnknown: 0, feedFailed: 0, deferred: 0,
       });
 
       // An already-processed item still lets the watermark move forward.

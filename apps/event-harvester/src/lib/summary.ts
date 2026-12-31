@@ -4,6 +4,8 @@ export interface HarvestStats {
   rssFailed: number;
   itemFailed: number;
   aiAuthFailed: number;
+  notifyFailed: number;
+  notifyUnknown: number;
   feedFailed: number;
   deferred: number;
 }
@@ -14,6 +16,8 @@ export const EMPTY_STATS: Readonly<HarvestStats> = {
   rssFailed: 0,
   itemFailed: 0,
   aiAuthFailed: 0,
+  notifyFailed: 0,
+  notifyUnknown: 0,
   feedFailed: 0,
   deferred: 0,
 };
@@ -32,6 +36,8 @@ export function formatHarvestSummary(stats: HarvestStats): string {
     stats.rssFailed > 0 ? "rss_failed" : "",
     stats.aiAuthFailed > 0 ? "ai_auth_failed" : "",
     stats.itemFailed > 0 ? "item_failed" : "",
+    stats.notifyFailed > 0 ? "notify_failed" : "",
+    stats.notifyUnknown > 0 ? "notify_unknown" : "",
     stats.feedFailed > 0 ? "feed_failed" : "",
     stats.deferred > 0 ? "deferred" : "",
   ].filter(Boolean);
@@ -42,6 +48,8 @@ export function formatHarvestSummary(stats: HarvestStats): string {
     `rss_failed=${stats.rssFailed}`,
     `item_failed=${stats.itemFailed}`,
     ...(stats.aiAuthFailed ? [`ai_auth_failed=${stats.aiAuthFailed}`] : []),
+    ...(stats.notifyFailed ? [`notify_failed=${stats.notifyFailed}`] : []),
+    ...(stats.notifyUnknown ? [`notify_unknown=${stats.notifyUnknown}`] : []),
     `feed_failed=${stats.feedFailed}`,
     `deferred=${stats.deferred}`,
     `status=${reasons.length > 0 ? "attention" : "clean"}`,

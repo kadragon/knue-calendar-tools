@@ -59,6 +59,7 @@ describe('one item through the real modules', () => {
   let state: ReturnType<typeof memoryState>;
   let env: Env;
   let sent: Sent[];
+  let telegram: () => Response;
   let image: () => Response;
   let insert: (id: string, event: object) => Response;
   let lookup: (id: string) => Response;
@@ -102,6 +103,7 @@ describe('one item through the real modules', () => {
       TELEGRAM_USER_ID: 'chat',
     };
     sent = [];
+    telegram = () => Response.json({ ok: true });
     denied = undefined;
     image = () => new Response(new Uint8Array(PNG));
     insert = (id) => Response.json({ id });
@@ -127,7 +129,7 @@ describe('one item through the real modules', () => {
           ? insert(JSON.parse(init.body as string).id, JSON.parse(init.body as string))
           : lookup(url.split('/').at(-1)!);
       }
-      if (url.startsWith('https://api.telegram.org/')) return Response.json({ ok: true });
+      if (url.startsWith('https://api.telegram.org/')) return telegram();
       if (url.startsWith('https://oauth2.googleapis.com/')) return Response.json({ access_token: 'token' });
       return image();
     });
@@ -813,6 +815,64 @@ describe('one item through the real modules', () => {
       private_key: `-----BEGIN PRIVATE KEY-----\n${der}\n-----END PRIVATE KEY-----`,
     });
   };
+
+  const workshopFeed = () => new Response(`<rss><channel><item>
+    <title>Workshop</title><link>https://example.test/?nttNo=70</link>
+  </item></channel></rss>`);
+
+  // Trace: AC-1, AC-2 — Telegram failures never reopen a completed plan.
+  it('reports rejected and uncertain alerts, sends the next alert and never replays the post', async () => {
+    await useServiceAccount();
+    lookup = () => Response.json({ items: [] });
+    image = workshopFeed;
+    const original = answer;
+    answer = (name, prompt) => name === 'announcement_events'
+      ? { events: ['First', 'Second', 'Third'].map(title => ({ ...extracted, title })) }
+      : original(name, prompt);
+    const advance = vi.spyOn(state.store, 'updateMaxProcessedId');
+    const alerts: string[] = [];
+    telegram = () => {
+      alerts.push(JSON.parse(sent.at(-1)!.init.body as string).text);
+      if (alerts.length === 1) return Response.json({ ok: false, description: 'private rejection' });
+      if (alerts.length === 2) throw new DOMException('private request', 'TimeoutError');
+      return Response.json({ ok: true });
+    };
+
+    expect(await run(env, [feed])).toMatchObject({
+      processed: 1, created: 3, itemFailed: 0, notifyFailed: 1, notifyUnknown: 1,
+    });
+    expect(console.log).toHaveBeenCalledWith(
+      'Harvest summary created=3 processed=1 rss_failed=0 item_failed=0 notify_failed=1 notify_unknown=1 feed_failed=0 deferred=0 status=attention reasons=notify_failed,notify_unknown',
+    );
+    expect(console.error).toHaveBeenCalledWith('[Telegram] item=70 event=1 outcome=failed');
+    expect(console.error).toHaveBeenCalledWith('[Telegram] item=70 event=2 outcome=unknown');
+    expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toMatch(/private|https:|First|Second/);
+    expect(state.records.has('70')).toBe(true);
+    expect(state.plans.size).toBe(0);
+    expect(advance).toHaveBeenCalledWith(FEED_ID, 70);
+
+    expect(await run(env, [feed])).toMatchObject({ created: 0, notifyFailed: 0, notifyUnknown: 0 });
+    expect(sentTo(EVENTS_URL).filter(({ init }) => init.method === 'POST')).toHaveLength(3);
+    expect(alerts).toEqual(['First', 'Second', 'Third'].map(title => expect.stringContaining(title)));
+  });
+
+  it('reports a missed alert when completing a resumed plan exhausts the run budget', async () => {
+    await useServiceAccount();
+    lookup = () => Response.json({ items: [] });
+    image = workshopFeed;
+    insert = () => new Response(null, { status: 503 });
+    await expect(process(item())).rejects.toThrow('Google Calendar create error 503');
+    insert = (id) => Response.json({ id });
+    const complete = state.store.completeItem;
+    state.store.completeItem = async (...args) => {
+      await complete(...args);
+      vi.setSystemTime(NOW.getTime() + 8 * 60_000);
+    };
+
+    expect(await run(env, [feed])).toMatchObject({ created: 1, notifyFailed: 1, deferred: 0 });
+    expect(sentTo('https://api.telegram.org/')).toHaveLength(0);
+    expect(state.plans.size).toBe(0);
+  });
 
   it.each([
     ['announcement_summary', 401], ['announcement_summary', 403],

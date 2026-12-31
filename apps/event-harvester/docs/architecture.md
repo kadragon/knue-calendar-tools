@@ -42,7 +42,9 @@ the same snapshot as an idempotent retry.
    events already matched by another post, keeping each original plan index for
    stable IDs. A listed event with the planned ID still requires conflict reconciliation.
 5. Atomically record completion and clear pending state. Send Telegram notifications
-   after completion. Notification delivery is best effort.
+   after completion. Each alert gets at most one attempt within the remaining
+   run budget. Report failed and unconfirmed alerts separately in the run
+   summary without reopening the plan or holding back the watermark.
 6. Advance the watermark only past handled items. A failed post without a numeric
    ID leaves it unchanged for that run, unless its plan was already saved when the
    run started. A state call that fails for one post fails only that post. Runtime
