@@ -39,11 +39,21 @@ A robust Cloudflare Worker that automatically parses the academic calendar from 
    - Run `npm run build` for a deployment dry run using the project-local Cloudflare CLI.
      Check the Worker name and KV ID before deploying.
 
-3. **Deploy:**
+### Production deployment
 
-   ```bash
-   npm run deploy
-   ```
+Cloudflare Workers Builds watches `apps/ics-calendar/*` on `main` independently of
+GitHub CI. From `apps/ics-calendar` it runs `npm ci`, `npm run lint`, `npm run typecheck`,
+`npm test` and `npm run build` on Node.js 22. If all checks pass, the pinned
+local CLI runs `cf deploy --no-provision` for the ICS production Worker only.
+The pipeline skips previews, staging and migrations. Obtain explicit approval before
+manually migrating KV data.
+
+Before manual recovery or rollback, pause automatic deployments for the ICS
+Worker and wait for pending builds to finish. Check out a known-good revision, verify the
+KV binding and repeat the checks above from `apps/ics-calendar`. Run
+`npm run deploy -- --no-provision` and check `/status.json`. Rolling back
+the Worker does not restore previous KV contents. Resume automatic deployments
+only after verifying the cache and merging the fix or revert into `main`.
 
 ### Local Development
 

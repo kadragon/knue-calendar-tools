@@ -4,6 +4,21 @@ Run commands from `apps/event-harvester`. Use Node.js 22.19.0 or newer and
 the Cloudflare CLI (`cf`) installed by `npm ci`. The staging environment has a separate Worker and Durable
 Object with its schedule disabled. The production Worker runs every 15 minutes.
 
+## Production deployment
+
+Cloudflare Workers Builds watches `apps/event-harvester/*` on `main` independently of
+GitHub CI. From `apps/event-harvester` it runs `npm ci`, `npm run typecheck`,
+`npm test` and `npm run build` on Node.js 22. If all checks pass, the pinned
+local CLI runs `cf deploy --no-provision` for the harvester production Worker only.
+The pipeline skips previews, staging and migrations. Obtain explicit approval before
+manually importing state or running a migration.
+
+Before manual recovery or rollback, pause automatic deployments for the
+harvester, wait for pending builds to finish and [stop the schedule](#stopping-a-schedule).
+Use a known-good revision and follow the [cutover and rollback steps](#state-initialization-and-production-cutover).
+Resume automatic deployments only after reconciling state and Calendar events
+and merging the fix or revert into `main` with the intended schedule.
+
 ## Settings
 
 | Setting | Purpose |
@@ -127,7 +142,7 @@ Compare the returned counts with the snapshot. Remove the import token and
 restore the environment's intended `workersDev` setting. Before enabling a
 replacement production schedule, stop the previous scheduler and wait for its
 last run to finish. Restore the production schedule to `*/15 * * * *` and
-deploy production explicitly with `npm run deploy`.
+deploy production explicitly with `npm run deploy -- --no-provision`.
 Confirm the actual trigger and first scheduled run in Cloudflare, check Calendar
 and Telegram output, and verify the ICS subscription and status route.
 
