@@ -194,6 +194,9 @@ tests/
 
 **Events missing or incorrect:**
 
+- Search the Worker logs for `INVALID_START_DATE`. Regeneration logs one warning per
+  academic year with the number of annual-table rows skipped for an unreadable start date.
+  No warning does not prove that every source event was published.
 - KNUE website structure may have changed
 - Update the table classes in `PARSER_CONFIG` (`src/constants.ts`)
 - Check holiday filtering logic

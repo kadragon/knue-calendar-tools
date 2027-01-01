@@ -75,6 +75,8 @@ export async function getEventsFromSite(currentYear: number): Promise<Event[]> {
 			(t) => !hasClass(t, PARSER_CONFIG.excludedTableClass),
 		);
 
+		let invalidStarts = 0;
+
 		// Iterate through all tables and extract rows
 		tables.forEach((table) => {
 			// A set, because a nested table puts its rows under more than one tbody
@@ -82,6 +84,7 @@ export async function getEventsFromSite(currentYear: number): Promise<Event[]> {
 				findAll(table, "tbody").flatMap((body) => findAll(body, "tr")),
 			);
 
+			const isYearTable = hasClass(table, PARSER_CONFIG.yearTableClass);
 			const before = events.length;
 			let hasDatedRows = false;
 			rows.forEach((row) => {
@@ -131,7 +134,10 @@ export async function getEventsFromSite(currentYear: number): Promise<Event[]> {
 				const endText = dates.length > 1 ? normalizeDate(dates[1]) : startText;
 
 				let startIso = parseDate(startText, currentYear);
-				if (!startIso) return; // continue to next row
+				if (!startIso) {
+					if (isYearTable) invalidStarts++;
+					return; // continue to next row
+				}
 
 				let endIso = parseDate(endText, currentYear);
 				if (!endIso) endIso = startIso;
@@ -147,11 +153,13 @@ export async function getEventsFromSite(currentYear: number): Promise<Event[]> {
 				}
 
 				const startDate = toCalendarDate(startIso);
-				if (!startDate) return;
+				if (!startDate) {
+					if (isYearTable) invalidStarts++;
+					return;
+				}
 				const endDate = toCalendarDate(endIso);
 				const possibleEnd =
-					hasClass(table, PARSER_CONFIG.yearTableClass) &&
-					startIso.slice(0, 7) > endIso.slice(0, 7)
+					isYearTable && startIso.slice(0, 7) > endIso.slice(0, 7)
 						? toCalendarDate(`${currentYear + 1}${endIso.slice(4)}`)
 						: null;
 
@@ -165,14 +173,19 @@ export async function getEventsFromSite(currentYear: number): Promise<Event[]> {
 			});
 
 			// An unpublished year has no rows. Reject a populated year if every start date failed.
-			if (
-				hasClass(table, PARSER_CONFIG.yearTableClass) &&
-				hasDatedRows &&
-				events.length === before
-			) {
+			if (isYearTable && hasDatedRows && events.length === before) {
 				throw new Error("No valid start dates in the year table");
 			}
 		});
+
+		// A year table with no valid start threw above, so these rows were mixed with valid ones.
+		if (invalidStarts > 0) {
+			log("warn", `시작일 오류 ${invalidStarts}건`, {
+				academicYear: currentYear,
+				code: "INVALID_START_DATE",
+				count: invalidStarts,
+			});
+		}
 
 		log("info", `Successfully parsed ${events.length} events`);
 		return events;
