@@ -13,11 +13,12 @@ vi.mock("../src/utils/academic-year", () => ({
 	getAcademicYearsToFetch: () => [2024, 2023],
 }));
 
-const startDateSummaries = () =>
-	vi
-		.mocked(console.warn)
-		.mock.calls.map(([line]) => JSON.parse(line))
-		.filter(({ message }) => message.startsWith("시작일 오류"));
+/** Every warning, unfiltered and without its timestamp. */
+const warnings = () =>
+	vi.mocked(console.warn).mock.calls.map(([line]) => {
+		const { timestamp: _, ...entry } = JSON.parse(line);
+		return entry;
+	});
 
 // The parser is real here: only the site request is stubbed.
 describe.each([
@@ -72,7 +73,12 @@ describe.each([
 		expect(await response.text()).toBe(stored);
 		expect(response.headers.get("cache-control")).toBe("public, max-age=60");
 		expect(await kv.get("latest")).toBe(stored);
-		expect(startDateSummaries()).toEqual([]);
+		expect(warnings()).toEqual([
+			{
+				level: "warn",
+				message: "ICS generation failed, serving stale cache as fallback",
+			},
+		]);
 	});
 
 	it("returns 503 and stores nothing when no calendar is stored", async () => {
@@ -80,6 +86,7 @@ describe.each([
 
 		expect(response.status).toBe(503);
 		expect(await kv.get("latest")).toBeNull();
+		expect(warnings()).toEqual([]);
 	});
 });
 
@@ -125,10 +132,18 @@ it.each([
 	},
 );
 
-it("summarizes unreadable start dates once per year and publishes the valid rows", async () => {
-	vi.spyOn(console, "warn").mockImplementation(() => {});
-	const invalid = "<tr><td>04 . 31</td><td>Lost</td></tr>";
-	const annual = `
+it.each([
+	"04 . 31",
+	"04 . 31 - 미정",
+	"04 . 31 - 05 . 32",
+	"미정",
+	"미정 - 04 . 10",
+])(
+	"warns once without raw input for the unreadable start in %s",
+	async (date) => {
+		vi.spyOn(console, "warn").mockImplementation(() => {});
+		const invalid = `<tr><td>${date}</td><td>Lost</td></tr>`;
+		const annual = `
 		<table class="more_month">${invalid}</table>
 		<table class="more_year">
 			<tr><td>04 . 06</td><td>First</td></tr>
@@ -137,40 +152,37 @@ it("summarizes unreadable start dates once per year and publishes the valid rows
 			<tr><td>02 . 30</td><td>수업보강</td></tr>
 			<tr><td>04 . 08</td><td>Second</td></tr>
 		</table>`;
-	const unpublished = '<table class="more_year"></table>';
-	const kv = new MockKVNamespace();
-	const cache = installMockCaches();
-	vi.stubGlobal(
-		"fetch",
-		async (url: string) =>
-			new Response(url.includes("searchY=2024") ? annual : unpublished),
-	);
-	try {
-		const response = await worker.fetch(
-			createMockRequest(),
-			{ KNUE_CAL_KV: kv as unknown as KVNamespace },
-			createMockExecutionContext(),
+		const unpublished = '<table class="more_year"></table>';
+		const kv = new MockKVNamespace();
+		const cache = installMockCaches();
+		vi.stubGlobal(
+			"fetch",
+			async (url: string) =>
+				new Response(url.includes("searchY=2024") ? annual : unpublished),
 		);
-		const ics = await response.text();
+		try {
+			const response = await worker.fetch(
+				createMockRequest(),
+				{ KNUE_CAL_KV: kv as unknown as KVNamespace },
+				createMockExecutionContext(),
+			);
+			const ics = await response.text();
 
-		expect(ics.match(/SUMMARY:.+/g)?.map((line) => line.trim())).toEqual([
-			"SUMMARY:First",
-			"SUMMARY:Second",
-		]);
-		const summaries = startDateSummaries();
-		expect(summaries).toHaveLength(1);
-		expect(summaries[0]).toMatchObject({
-			level: "warn",
-			message: "시작일 오류 1건",
-		});
-		expect(summaries[0].data).toEqual({
-			academicYear: 2024,
-			code: "INVALID_START_DATE",
-			count: 1,
-		});
-	} finally {
-		cache.restore();
-		vi.unstubAllGlobals();
-		vi.restoreAllMocks();
-	}
-});
+			expect(ics.match(/SUMMARY:.+/g)?.map((line) => line.trim())).toEqual([
+				"SUMMARY:First",
+				"SUMMARY:Second",
+			]);
+			expect(warnings()).toEqual([
+				{
+					level: "warn",
+					message: "시작일 오류 1건",
+					data: { academicYear: 2024, code: "INVALID_START_DATE", count: 1 },
+				},
+			]);
+		} finally {
+			cache.restore();
+			vi.unstubAllGlobals();
+			vi.restoreAllMocks();
+		}
+	},
+);

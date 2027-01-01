@@ -12,10 +12,7 @@ import { log } from "./utils/logger";
  */
 const parseDate = (dateText: string, currentYear: number): string | null => {
 	const dateParts = dateText.match(/\d{1,2}/g);
-	if (!dateParts || dateParts.length < 2) {
-		log("warn", "Could not parse date from text", { dateText });
-		return null;
-	}
+	if (!dateParts || dateParts.length < 2) return null;
 	const [month, day] = dateParts.map((num) => num.padStart(2, "0"));
 	const year = Number(currentYear) + (Number(month) >= 3 ? 0 : 1);
 	return `${year}-${month}-${day}`;
@@ -24,10 +21,14 @@ const parseDate = (dateText: string, currentYear: number): string | null => {
 // Apply the academic year adjustment before checking leap days and other dates.
 const toCalendarDate = (iso: string): Date | null => {
 	const date = new Date(iso);
-	if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== iso) {
-		log("warn", "Invalid calendar date", { iso });
-		return null;
-	}
+	return Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== iso
+		? null
+		: date;
+};
+
+const toEndDate = (iso: string): Date | null => {
+	const date = toCalendarDate(iso);
+	if (!date) log("warn", "Invalid calendar date", { iso });
 	return date;
 };
 
@@ -120,10 +121,6 @@ export async function getEventsFromSite(currentYear: number): Promise<Event[]> {
 
 				// Parse date range (e.g., "02 . 28 - 03 . 01" or "03 . 01")
 				const dates = dateRangeText.split("-").map((d) => d.trim());
-				if (dates.length === 0) {
-					log("warn", "Skipping event due to missing date", { title });
-					return; // continue to next row
-				}
 
 				// Convert "02 . 28" format to "02.28"
 				const normalizeDate = (dateStr: string): string => {
@@ -139,8 +136,8 @@ export async function getEventsFromSite(currentYear: number): Promise<Event[]> {
 					return; // continue to next row
 				}
 
-				let endIso = parseDate(endText, currentYear);
-				if (!endIso) endIso = startIso;
+				const parsedEndIso = parseDate(endText, currentYear);
+				let endIso = parsedEndIso ?? startIso;
 
 				// The month view is always March. A range reaching it from an earlier
 				// academic year can start in January/February or the previous calendar year.
@@ -157,10 +154,14 @@ export async function getEventsFromSite(currentYear: number): Promise<Event[]> {
 					if (isYearTable) invalidStarts++;
 					return;
 				}
-				const endDate = toCalendarDate(endIso);
+				// Report end-date problems only for rows that are published.
+				if (!parsedEndIso) {
+					log("warn", "Could not parse date from text", { dateText: endText });
+				}
+				const endDate = toEndDate(endIso);
 				const possibleEnd =
 					isYearTable && startIso.slice(0, 7) > endIso.slice(0, 7)
-						? toCalendarDate(`${currentYear + 1}${endIso.slice(4)}`)
+						? toEndDate(`${currentYear + 1}${endIso.slice(4)}`)
 						: null;
 
 				events.push({
